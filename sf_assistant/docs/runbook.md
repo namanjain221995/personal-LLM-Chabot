@@ -163,9 +163,12 @@ one of this machine's) and add the firewall rules again for the new address.
   Since the memory-live fixes of 2026-11-30 memory on never answers worse than off: every resolver reply that only
   refuses (any failed check, `check_no_link` too; a plan clarify with nothing to pick and nothing named; an unclear
   reply with no code; a failed model call) takes that rewrite path (`resolver.settle`; `memory.resolver.handed` is the
-  reason it had), while a choice clarify (confirm, did-you-mean, links) and the coded clarify stay. A complete
+  reason it had), while a choice clarify (confirm, did-you-mean, links), the coded clarify and the refusals that keep a
+  wrong answer out (a term contract, a removed field, a reading that drops the plan's filter or grouping right after a
+  patch) stay. A plan whose state was made before the business day before today is never offered. A complete
   question that names its own record and points at nothing runs as typed (detail `stands_alone`; a stored name the
-  value spots find counts), "that team" right after a knowledge answer goes to the rewrite (detail `stale_pointer`),
+  value spots find counts), "that team" right after a knowledge answer goes to the rewrite (detail `stale_pointer`;
+  a chart or table ask still confirms the plan),
   and "list the members of it" after a count lists the counted records (`follow_set` to the count's own object). An
   echoed question whose "of those" or "them" goes back to a group it names itself ("how many candidates are placed
   and how many of those ...") is no fragment. A question complete on its own is
