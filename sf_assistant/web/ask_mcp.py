@@ -57,7 +57,9 @@ The memory modes (``SFA_MEMORY``, :class:`sf_assistant.config.MemoryConfig`, rea
   person's typed words (``sf_assistant.pipeline.MemoryRun``), and the "Read as:" line of a patch is its plan line. The
   resolver's clarifying text is sent as it is written, so the next turn finds it. A fault of the resolver itself falls
   back to the rewrite, and so does its ``use_rewrite`` (a follow-up of a list the patch grammar cannot express, or an
-  answer to a coded clarify: round 2 of the pre-release fixes), with every turn sent so code finds its own clarify.
+  answer to a coded clarify: round 2 of the pre-release fixes; since the memory-live fixes of 2026-11-30 also every
+  reply that only refuses, ``resolver.settle``, so memory on never answers worse than off), with every turn sent so
+  code finds its own clarify.
   A patch whose main call the record agent's own call replaced reads as the plan that ran. A v1 call is answered as
   with ``off``.
 
@@ -544,6 +546,7 @@ class _MemoryJob:
         self.question, self.turns, self.req = question, turns, req
         self.view = self.today = self.label = None
         self.names: tuple[str, ...] = ()
+        self.names_record: Any = None   # the reader of a stored record the typed words name (memory-live fix 2)
         self.res: Any = None
         self.checked = self._check(None)
         self.state_reason = self.checked.reason
@@ -582,6 +585,9 @@ class _MemoryJob:
             self.names = tuple(names()) if callable(names) else ()
         except Exception:  # noqa: BLE001
             self.names = ()
+        from sf_assistant.agent.resolver import record_reader
+
+        self.names_record = record_reader(tools)
         self.checked = self._check(self.view)
         self.state_reason = self.checked.reason
 
@@ -590,7 +596,8 @@ class _MemoryJob:
 
         return {"today": self.today, "view": self.view, "profile": self.req.profile, "max_calls": self.cfg.max_calls,
                 "max_age": self.cfg.max_age, "max_tokens": self.cfg.tokens, "shortcuts": self.cfg.shortcuts,
-                "charts_on": charts_settings().on, "other_record_types": self.names}
+                "charts_on": charts_settings().on, "other_record_types": self.names,
+                "names_record": self.names_record}
 
     def shadow(self) -> None:
         """What the code steps would decide (no model call; the log only)."""
@@ -602,8 +609,9 @@ class _MemoryJob:
     def resolve(self, llm: Any) -> Any:
         from sf_assistant.agent import resolver
 
-        self.res = resolver.resolve(self.question, self.turns, self.req.state, self.req.gap, self.req.summary, llm,
-                                    **self._resolver_args())
+        # a reply that only refuses goes to the v1 path, as with memory off (memory-live fixes of 2026-11-30, fix 1)
+        self.res = resolver.settle(resolver.resolve(self.question, self.turns, self.req.state, self.req.gap,
+                                                    self.req.summary, llm, **self._resolver_args()))
         return self.res
 
     def parent(self) -> Any:
@@ -922,7 +930,7 @@ def _job_on(pipeline: Any, question: str, turns: Any, mem: _MemoryJob, seen: dic
         return _out(mem, _result("failed"), "records_off", error=str(pipeline.records_error or ""))
     mem.read(pipeline)
     res = mem.resolve(pipeline.llm)
-    if res.reason == "use_rewrite":   # a follow-up the patch grammar cannot express: answered as with memory off
+    if res.reason == "use_rewrite":   # a follow-up memory cannot answer, or a reply that only refused: as memory off
         return _job_v1(pipeline, question, turns, mem, seen, all_turns=True)
     if res.action == "reply":
         if res.status == "answered":

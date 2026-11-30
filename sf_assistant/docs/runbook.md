@@ -159,8 +159,16 @@ one of this machine's) and add the firewall rules again for the new address.
   line. With `SFA_MEMORY=on` the resolver reads it the same way (`followup.clarify_answer`), also after its own
   clarify built from a plan, and hands a partial answer, a count of a listed group ("how many of them ...") and a
   list follow-up its model could not patch to that same rewrite path (reason `use_rewrite`; the ask log's
-  `memory.resolver.detail` says which: `clarify_answer`, `list_count`, `bad_ops`, `model_unclear`, `check_...`). A
-  question complete on its own is
+  `memory.resolver.detail` says which: `clarify_answer`, `list_count`, `bad_ops`, `model_unclear`, `check_...`).
+  Since the memory-live fixes of 2026-11-30 memory on never answers worse than off: every resolver reply that only
+  refuses (any failed check, `check_no_link` too; a plan clarify with nothing to pick and nothing named; an unclear
+  reply with no code; a failed model call) takes that rewrite path (`resolver.settle`; `memory.resolver.handed` is the
+  reason it had), while a choice clarify (confirm, did-you-mean, links) and the coded clarify stay. A complete
+  question that names its own record and points at nothing runs as typed (detail `stands_alone`; a stored name the
+  value spots find counts), "that team" right after a knowledge answer goes to the rewrite (detail `stale_pointer`),
+  and "list the members of it" after a count lists the counted records (`follow_set` to the count's own object). An
+  echoed question whose "of those" or "them" goes back to a group it names itself ("how many candidates are placed
+  and how many of those ...") is no fragment. A question complete on its own is
   answered as typed when the rewrite call fails or the model rewords it (`detail.rewrite.answered` = `typed`); the
   model's own UNCLEAR stays a refusal. With no earlier answer the
   question goes to `Pipeline.answer` unchanged. A `recent_turns` of another shape gets 400. The web log's `ask` line

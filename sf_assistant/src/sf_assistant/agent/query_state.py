@@ -74,6 +74,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
 from sf_assistant import prompts as _prompt_files   # the plan line's words (prompts/plan_line_words.md) and fill
+from sf_assistant.config import LIMITS   # list_max_rows: a list of the counted records (fix 4 of 2026-11-30)
 from sf_assistant.engine import followup_shortcuts as _shortcuts   # the period grammar of the typed words
 from sf_assistant.engine.catalog import SYSTEM_LOOKUPS, RecordError
 from sf_assistant.engine import term_contracts as _tc   # the candidates contract's own readers of a type filter
@@ -115,6 +116,8 @@ MAX_PLAN_LINE = 600
 MAX_QUESTION_CHARS = 1000
 #: Keys of a record set turned into an ``in`` filter (the schema's ``values`` maxItems).
 MAX_SET_KEYS = 20
+#: The rows of a list call that lists all it can (``LIMITS.list_max_rows``): its plan line names no row limit.
+_LIST_PAGE = LIMITS.list_max_rows
 #: Choices of a pending clarifying question.
 MAX_CHOICES = 4
 #: ``group_records.top`` and ``list_records.limit`` (the schema's maxima).
@@ -2024,6 +2027,29 @@ def _own_link(work: _Work, main: dict, new_obj: str, links: list[str]) -> str:
     return hit[0] if len(hit) == 1 else ""
 
 
+def _via_link(work: _Work, obj: str, via: Any, links: list[str]) -> bool:
+    """``via`` is one of ``links`` (a lookup of ``obj`` to the set's object), as :func:`_op_follow_set` reads it."""
+    if not via:
+        return False
+    path = work.path(obj, via)
+    return path is not None and any(_same_field(work, obj, path.text, x) for x in links)
+
+
+def _list_counted(work: _Work, main: dict) -> Clarify | None:
+    """The records a count counted, as a list (follow_set to the count's own object; memory-live fixes of 2026-11-30,
+    fix 4): ``list_records`` of the same object with the same filters, any-of items, child conditions and period, at
+    most ``LIMITS.list_max_rows`` rows (a list shows its total). A count of distinct values counts no records, so it
+    asks."""
+    a = main["args"]
+    if a.get("count_distinct"):
+        return Clarify("set_not_supported", detail="count_distinct")
+    args = _carry(a, "object", "filters", "any_of", "date_field", "period", "related")
+    args["limit"] = _LIST_PAGE
+    work.replace_main(_new_call("list_records", args, main), keep_sides=False)
+    work.show = clean_show(None)
+    return None
+
+
 def _op_follow_set(work: _Work, p: dict) -> Clarify | None:
     main = work.main()
     a, tool = main["args"], main["tool"]
@@ -2043,6 +2069,10 @@ def _op_follow_set(work: _Work, p: dict) -> Clarify | None:
         return Clarify("set_too_large", value=str(a.get("top") or a.get("limit")))
     reader = getattr(work.view, "lookups", None)
     links = list(reader(new_obj, set_obj) or []) if reader is not None else []
+    if tool == "count_records" and new_obj == set_obj and not _via_link(work, new_obj, p.get("via_field"), links):
+        # "list the members of it" after a count of the records of one record (memory-live fixes of 2026-11-30, fix
+        # 4): the counted records themselves, listed with the count's own filters, never a lookup of the set to itself
+        return _list_counted(work, main)
     if p.get("via_field"):
         via = work.path(new_obj, p["via_field"])
         if via is None or not any(_same_field(work, new_obj, via.text, x) for x in links):
@@ -2811,7 +2841,7 @@ def _call_text(call: dict, today: dt.date | None, label: Callable | None) -> str
     if tool == "list_records":
         if a.get("order_by"):
             parts.append(_w("sorted", FIELD=_field_word(obj, a["order_by"], label), ORDER=a.get("order") or "desc"))
-        if a.get("limit"):
+        if a.get("limit") and a["limit"] != _LIST_PAGE:   # the whole page is the whole list (fix 4 of 2026-11-30)
             parts.append(_w("limit", N=a["limit"]))
     kf = call.get("keys_from")
     if isinstance(kf, dict):

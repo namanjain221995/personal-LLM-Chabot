@@ -123,7 +123,7 @@ __all__ = ["FOLLOWUP_RESOLVE_TEXT", "FOLLOWUP_RESOLVE_SYSTEM", "LINES", "RESOLVE
            "FIELDS_TOKENS", "MAX_FIELDS", "field_lines",
            "MAX_AGE", "MAX_CALLS", "MAX_GAP", "ACTIONS", "REASONS", "MODEL_KINDS", "Resolution", "resolve", "shadow",
            "build_messages", "parse_reply", "choice_for", "render_clarify", "pending_from_clarify", "recent_turns",
-           "estimate_tokens"]
+           "estimate_tokens", "record_reader", "settle"]
 
 FOLLOWUP_RESOLVE_TEXT = _prompt_files.text("followup_resolve")
 #: The line that ends the system prompt in prompts/followup_resolve.md; what follows it never reaches the model.
@@ -197,6 +197,50 @@ def _counts_members(text: Any) -> bool:
     have = set(words)
     asks = ("how", "many") in set(zip(words, words[1:])) or bool(have & _COUNT_WORDS)
     return asks and bool(have & _SET_WORDS)
+
+
+#: Words that point back at the turns (memory-live fixes of 2026-11-30, fixes 2 and 3): "it", "that", "them",
+#: "same", the Hinglish pointers of the rewrite (``followup._POINT_WORDS``) and its group and same-records words.
+_POINTER_WORDS = (frozenset("it its that this those these them they their his her him he she same".split())
+                  | _followup._POINT_WORDS | _followup._GROUP_POINTERS | _followup._SAME_RECORDS)
+#: The words of fix 3 that point at a thing of the latest turns ("that team", "list them", "its members"): pronouns
+#: and demonstratives, never "same" ("same for 2025" goes on from the plan) or a lead ("and only for Pune").
+_THING_POINTERS = (frozenset("it its that this those these them they their his her him he she".split())
+                   | _followup._POINT_WORDS | _followup._GROUP_POINTERS | _followup._SAME_RECORDS)
+_DEMONSTRATIVES = frozenset("this that these those".split())
+#: Words that keep a question with a subject of its own on the plan (fix 2): a ranking ("who had the most in Pune?"),
+#: a question about the answer ("why is A lower than B?") or a comparison.
+_ON_THE_PLAN = (_RANKING_WORDS | _followup._COMPARE_WORDS
+                | frozenset("top bottom why explain kyun kyon reason reasons".split()))
+#: What the resolver hands to the v1 path in on mode (fix 1): every reply but these.
+_KEPT_REPLIES = frozenset({"small_talk", "ask_full", "not_local", "use_rewrite", "resolver_error"})
+
+
+def _points_back(text: Any) -> bool:
+    """The typed words point back at the turns: a pointer word (:data:`_POINTER_WORDS`), "that person", "those 5"
+    (``followup._typed_pointer``), a lead of a follow-up or a word about the chat ("previous", "you listed")."""
+    text = str(text or "")
+    # a word of a typed name points at nothing ("Dept One", as ``followup._complete`` reads it)
+    names = {w for token in _followup._typed_names(text) for w in _followup._words(token)} - _followup._POINTING
+    have = set(_followup._words(text)) - names
+    return bool(have & (_POINTER_WORDS | _followup._BACK | _followup._TURN_WORDS)) or _followup._typed_pointer(
+        text) or bool(_followup._TURN_RE.search(text) or _followup._THAT_NUMBER_RE.search(text))
+
+
+def _points_at_a_thing(text: Any) -> bool:
+    """The typed words point at a thing of the latest turns (fix 3): a word of :data:`_THING_POINTERS` that is not part
+    of a typed name or of a period ("this month", "that year"), or "that person", "these charts"
+    (``followup._POINTED_RE``)."""
+    text = str(text or "")
+    names = {w for token in _followup._typed_names(text) for w in _followup._words(token)} - _followup._POINTING
+    words = _followup._words(text)
+    for i, w in enumerate(words):
+        if w not in _THING_POINTERS or w in names:
+            continue
+        if w in _DEMONSTRATIVES and i + 1 < len(words) and words[i + 1] in _followup._PERIOD_NOUNS:
+            continue
+        return True
+    return bool(_followup._POINTED_RE.search(text))
 
 
 #: Rate words of the placement share, and the operations of a model's patch that go with the share.
@@ -814,8 +858,10 @@ class _Job:
 
     def __init__(self, question: Any, turns: Any, state: Any, gap: Any, summary: Any, *, view: Any, today: Any,
                  profile: Any, strict: Any, max_calls: int, max_age: int, max_tokens: int, shortcuts: bool,
-                 charts_on: bool, other_record_types: Iterable[str]) -> None:
+                 charts_on: bool, other_record_types: Iterable[str], names_record: Any = None) -> None:
         self.question = question if isinstance(question, str) else ""
+        #: the caller's reader of a stored record the typed words name (fix 2), or None
+        self.names_record = names_record if callable(names_record) else None
         self.turns = list(turns) if isinstance(turns, (list, tuple)) else []
         self.recent = recent_turns(self.turns)
         self.last4 = _followup.usable_turns(self.turns)
@@ -889,6 +935,34 @@ class _Job:
     def _own_question(self, text: str) -> bool:
         """A reply to a clarifying question that is a question of its own: complete, or of another subject."""
         return self._complete(text) or self._another_subject(text)
+
+    def _names_entity(self, text: str) -> bool:
+        """The typed words name a record of their own: a name, a record number or a word in the place of a name
+        (``followup._names_its_own``: "of techsphere", "Echo One"), or a stored record value the caller's reader finds
+        (``names_record``: a strong value spot of a stored name or code). A fault of the reader names nothing."""
+        if _followup._names_its_own(text):
+            return True
+        if self.names_record is None:
+            return False
+        try:
+            return bool(self.names_record(text))
+        except Exception:  # noqa: BLE001 - no stored record named
+            return False
+
+    def _stands_alone(self, text: str) -> bool:
+        """A complete question that names its own subject and points at nothing (memory-live fixes of 2026-11-30, fix
+        2): at least 4 words, no pointer, lead or chat word (:func:`_points_back`), complete (``_complete``), an ask
+        or list word, a record of its own (:meth:`_names_entity`) and no ranking, comparison or why
+        (:data:`_ON_THE_PLAN`: "show the top 2 of all account types" and "why is A lower than B?" go on from the
+        plan). The v1 rewrite gives such a question back as typed (``followup._stands_alone``), so it runs as typed,
+        never as a patch of the plan ("list out the team members of Dept One department" after a count of them)."""
+        words = _followup._words(text)
+        have = set(words)
+        if len(words) < 4 or _points_back(text) or have & _ON_THE_PLAN or not self._complete(text):
+            return False
+        if not have & (_followup._REQUEST_WORDS | _followup._HI_REQUEST_WORDS | {"list"}):
+            return False
+        return self._names_entity(text)
 
     def _read(self, standalone: Any) -> _followup.Rewrite:
         """The v6 rewrite's reading of ``standalone`` as the reply to the typed question (last 4 turns).
@@ -1352,7 +1426,9 @@ class _Job:
                                  detail="field_removed")
         ask = _followup.unclear_ask(self.question, missing, about)
         text = _say("unclear_plan_ask", plan=self.line, ask=ask) if ask else _say("unclear_plan", plan=self.line)
-        return self._clarify(5, text, detail=detail or "unclear_plan")
+        out = self._clarify(5, text, detail=detail or "unclear_plan")
+        # the coded clarify keeps what it asks for (memory-live fix 1: it is the one plain clarify kept in on mode)
+        return dataclasses.replace(out, missing=missing, about=about) if ask else out
 
     def _shortcut(self) -> _shortcuts.Shortcut | None:
         """Step 2: the display words read by ``agent/display.py`` (the one list), the rest by the shortcut grammar."""
@@ -1428,6 +1504,14 @@ class _Job:
                 # "how many of them have fewer than 3 interviews in 2025" after a list: no patch counts a listed set,
                 # so the v1 rewrite writes the question (round 2 of the pre-release fixes, bar 3c)
                 return self._use_rewrite(3, "list_count")
+            if self.plan_ok and self._stands_alone(q):
+                # memory-live fix 2: a complete question with a subject of its own is never a patch of the plan
+                return self._new(3, "new", q, detail="stands_alone")
+            if self.plan_ok and self.gap == 0 and self.age >= 1 and _points_at_a_thing(q):
+                # memory-live fix 3: the last answer has no record plan (a knowledge answer): "that team" points at
+                # the latest turns, which the v1 rewrite reads; the older plan is never patched for it. After a gap
+                # the confirm rules read it as before (D10)
+                return self._use_rewrite(3, "stale_pointer")
         return self._model(llm, call, self.pending if with_choices else None)
 
     def _model(self, llm: Any, call: bool, pending: dict | None) -> Resolution:
@@ -1465,6 +1549,16 @@ class _Job:
         if reply is None:
             return self._fallback(None, why)
         kind, standalone, ops = reply["kind"], reply["standalone"], reply["ops"]
+        if kind in ("patch", "about_answer"):
+            # memory-live fix 2, the model's side: a question with a subject of its own runs as typed, and a follow of
+            # the last answer's records needs a word that points at them ("list the members of Dept Two" is no
+            # follow_set of the Dept One plan): the v1 rewrite reads such a question, as with memory off
+            if self._stands_alone(self.question):
+                return self._new(4, "new", self.question, detail="stands_alone")
+            canon = qs.normalize_ops(ops if isinstance(ops, list) else []) or []
+            if any("follow_set" in o for o in canon) and not _points_back(self.question) \
+                    and self._names_entity(self.question):
+                return self._use_rewrite(4, "follow_own_subject")
         if kind == "new":
             return self._model_new(4, standalone, detail="model_new")
         if kind == "about_answer":
@@ -1532,10 +1626,47 @@ class _Job:
 
 
 # ------------------------------------------------------------------------------------------------ entry points
+def settle(res: Resolution) -> Resolution:
+    """Memory never answers worse than memory off (memory-live fixes of 2026-11-30, fix 1): the on mode's callers (the
+    ask service and the page) pass every resolution through this. A reply that only refuses (a check that failed,
+    ``check_no_link`` among them; a clarify built from the plan with nothing to pick and nothing named; an unclear reply
+    with no code; a failed model call) becomes ``use_rewrite``: the v1 path rewrites the question on the turns and
+    answers it as ``SFA_MEMORY=off`` does. Its ``detail`` is kept and ``info["handed"]`` is the reason it had. Kept as
+    they are: every run (new, patch, about_answer), small talk, the person's own "No, I'll ask in full", the
+    local-endpoint refusal, a resolver fault (its caller falls back already), a clarify with choices to pick (a
+    confirm, a did-you-mean, the links or the model's readings) and the coded clarify (``missing``: what is missing,
+    named; development B). Never raises."""
+    try:
+        if res.action != "reply" or res.reason in _KEPT_REPLIES or res.pending is not None or res.missing:
+            return res
+        return dataclasses.replace(res, reason="use_rewrite", status="unclear", state_kind="unclear", text="",
+                                   detail=res.detail or res.reason, error="", info=dict(res.info, handed=res.reason))
+    except Exception:  # noqa: BLE001 - the resolution as it was
+        return res
+
+
+def record_reader(tools: Any) -> Any:
+    """The ``names_record`` reader over the record tools (memory-live fix 2): ``question -> bool``, whether the typed
+    words name a stored record by a strong value spot of a stored name or code (``tools.spot_values``: "techsphere" of
+    a department). None for tools without value spots. The reader never raises (a fault names nothing)."""
+    spot = getattr(tools, "spot_values", None)
+    if not callable(spot):
+        return None
+
+    def named(text: str) -> bool:
+        try:
+            return any(isinstance(s, dict) and s.get("strength") == "strong" and s.get("kind") in ("name", "code")
+                       for s in spot(str(text or "")) or ())
+        except Exception:  # noqa: BLE001 - no stored record named
+            return False
+    return named
+
+
 def resolve(question: str, turns: Any, state: Any, gap: Any, summary: Any, llm: Any, *, today: dt.date,
             view: Any = None, profile: str | None = None, strict: bool | None = None,
             max_calls: int = MAX_CALLS, max_age: int = MAX_AGE, max_tokens: int = MAX_TOKENS,
-            shortcuts: bool = True, charts_on: bool = True, other_record_types: Iterable[str] = ()) -> Resolution:
+            shortcuts: bool = True, charts_on: bool = True, other_record_types: Iterable[str] = (),
+            names_record: Any = None) -> Resolution:
     """How ``question`` goes on from the parent answer's ``state`` (see the module text). Never raises.
 
     ``turns``: the contract's ``recent_turns`` (up to 12); ``gap``: the contract's gap (0-6); ``summary``: the
@@ -1548,11 +1679,13 @@ def resolve(question: str, turns: Any, state: Any, gap: Any, summary: Any, llm: 
     ``max_tokens`` and ``shortcuts``: ``SFA_MEMORY_MAX_CALLS``, ``SFA_MEMORY_MAX_AGE``, ``SFA_MEMORY_TOKENS`` and
     ``SFA_MEMORY_SHORTCUTS`` (``src/config.py`` reads them; these are their defaults). ``charts_on``: ``SFA_CHARTS``
     (with it off no chart type is read). ``other_record_types``: the Account record type names the term contracts
-    read (``term_contracts.detect``)."""
+    read (``term_contracts.detect``). ``names_record``: the caller's reader of a stored record the typed words name
+    (``question -> bool``: a strong value spot of a stored name or code; memory-live fix 2), or None. A reply that only
+    refuses is the caller's to hand to the v1 path (:func:`settle`, fix 1)."""
     try:
         job = _Job(question, turns, state, gap, summary, view=view, today=today, profile=profile, strict=strict,
                    max_calls=max_calls, max_age=max_age, max_tokens=max_tokens, shortcuts=shortcuts,
-                   charts_on=charts_on, other_record_types=other_record_types)
+                   charts_on=charts_on, other_record_types=other_record_types, names_record=names_record)
         return job.run(llm, call=True)
     except Exception as exc:  # noqa: BLE001 - the caller then falls back to the rewrite of today
         return Resolution("reply", "resolver_error", 5, status="failed", detail="resolver_error",
@@ -1562,14 +1695,15 @@ def resolve(question: str, turns: Any, state: Any, gap: Any, summary: Any, llm: 
 def shadow(question: str, turns: Any, state: Any, gap: Any, summary: Any, *, today: dt.date, view: Any = None,
            profile: str | None = None, strict: bool | None = None,
            max_calls: int = MAX_CALLS, max_age: int = MAX_AGE, max_tokens: int = MAX_TOKENS,
-           shortcuts: bool = True, charts_on: bool = True, other_record_types: Iterable[str] = ()) -> Resolution:
+           shortcuts: bool = True, charts_on: bool = True, other_record_types: Iterable[str] = (),
+           names_record: Any = None) -> Resolution:
     """What the code steps of :func:`resolve` would decide, with no model call (``SFA_MEMORY=shadow``, C31): the
     decision of steps 0-3, or action ``model`` with ``prompt_tokens``, the size the resolver prompt would have. For the
     log only: the answer path stays today's. Never raises."""
     try:
         job = _Job(question, turns, state, gap, summary, view=view, today=today, profile=profile, strict=strict,
                    max_calls=max_calls, max_age=max_age, max_tokens=max_tokens, shortcuts=shortcuts,
-                   charts_on=charts_on, other_record_types=other_record_types)
+                   charts_on=charts_on, other_record_types=other_record_types, names_record=names_record)
         return job.run(None, call=False)
     except Exception as exc:  # noqa: BLE001 - shadow never changes an answer
         return Resolution("reply", "resolver_error", 5, status="failed", detail="resolver_error",

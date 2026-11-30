@@ -672,10 +672,12 @@ class Pipeline:
         except Exception:  # noqa: BLE001 - no business date: resolver_error, and the rewrite answers
             today, names = None, ()
         mem = self.memory
-        res = resolver.resolve(question, turns, None, 0, "", self.llm, today=today,
-                               view=qs.PlanView(catalog) if catalog is not None else None, max_calls=mem.max_calls,
-                               max_age=mem.max_age, max_tokens=mem.tokens, shortcuts=mem.shortcuts,
-                               charts_on=charts_settings().on, other_record_types=names)
+        # a reply that only refuses goes to the rewrite below, as with memory off (memory-live fixes, fix 1)
+        res = resolver.settle(resolver.resolve(
+            question, turns, None, 0, "", self.llm, today=today,
+            view=qs.PlanView(catalog) if catalog is not None else None, max_calls=mem.max_calls, max_age=mem.max_age,
+            max_tokens=mem.tokens, shortcuts=mem.shortcuts, charts_on=charts_settings().on, other_record_types=names,
+            names_record=resolver.record_reader(tools)))
         info = {"memory": res.log(), "seconds": round(time.perf_counter() - t0, 2)}
         if res.action == "reply":
             if res.reason in ("resolver_error", "use_rewrite"):   # use_rewrite: the v1 path reads it (round 2 fixes)
