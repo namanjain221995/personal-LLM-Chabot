@@ -562,16 +562,22 @@ def test_a_confirm_is_sent_as_the_resolver_wrote_it_and_its_yes_runs_the_patch(w
     assert ev.arguments == {**BY_STATUS, "top": 1}
 
 
-def test_a_failed_check_is_a_clarify_with_the_plan_kept(world):
+def test_a_failed_check_goes_to_the_v1_path_with_the_plan_kept(world):
+    """A shortcut whose check fails ("Top N of what?") was a clarify; since the memory-live fixes of 2026-11-30 (fix
+    1) a reply that only refuses is answered by the v1 path, as with memory off, and the plan is kept."""
     w = world()
     one = first_turn(w, "how many candidates", {"object": "Account"}, "count_records",
                      "The candidates are counted.\n" + SOURCE)
+    w.client.requests = {k: [] for k in Client.ROLES}
+    w.client.rewrite = ["UNCLEAR"]
     two = w.job("show the top 10", turns_after("how many candidates", one), state=stored(one["reply"]["state"]),
                 gap=0)
     reply = two["reply"]
-    assert (reply["status"], reply["kind"], reply["reason"]) == ("answered", "none", "clarify"), two
+    res = two["memory"]["resolver"]
+    assert (res["reason"], res["detail"], res["handed"]) == ("use_rewrite", "check_top_of_what", "clarify"), two
+    assert len(w.client.requests["rewrite"]) == 1 and reply["status"] == "unclear"
     assert reply["state"]["plan"]["calls"] == one["reply"]["state"]["plan"]["calls"]
-    assert "Top N of what?" in reply["answer"]
+    assert "Top N of what?" not in reply["answer"]
 
 
 def test_a_fault_of_the_resolver_falls_back_to_todays_rewrite(world, monkeypatch):
@@ -828,14 +834,14 @@ def test_the_resolvers_reasons_are_all_mapped():
 
 
 def test_a_prompt_over_the_cap_is_never_sent_and_the_plan_asks(world):
-    """C32 / F4: with SFA_MEMORY_TOKENS at the floor, a follow-up that needs the model makes no call; with a plan it is
-    a clarify (reason clarify), and the log says over_cap."""
+    """C32 / F4: with SFA_MEMORY_TOKENS at the floor, a follow-up that needs the model makes no resolver call, and the
+    log says over_cap. Its plan clarify only refused, so since the memory-live fixes (fix 1) the v1 rewrite answers."""
     w = world(dataclasses.replace(ON, tokens=sfa_config.memory_prompt_tokens()))
     one = first_turn(w)
     two = w.job("only for the active ones in Pune", turns_after(FIRST, one), state=stored(one["reply"]["state"]),
                 gap=0)
     assert w.client.requests["resolve"] == []
-    assert (two["reply"]["status"], two["reply"]["reason"]) == ("answered", "clarify"), two
+    assert two["memory"]["resolver"]["reason"] == "use_rewrite", two
     assert two["memory"]["resolver"]["detail"] == "over_cap" and two["memory"]["resolver"]["over"] is True
 
 

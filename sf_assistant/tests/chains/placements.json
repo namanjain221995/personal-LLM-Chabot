@@ -1435,7 +1435,7 @@
     },
     {
      "q": "and the placement rate?",
-     "note": "a knowledge answer in between: the plan is one answer old, so the M5 reading is not used (it reads only a plan that answered the very last answer); the model's new reading fails the checks on the last 4 turns and the person is asked, with no record call",
+     "note": "a knowledge answer in between: the plan is one answer old, so the M5 reading is not used (it reads only a plan that answered the very last answer); the model's new reading fails the checks on the last 4 turns and the person is asked, with no record call; since the memory-live fixes of 2026-11-30 (fix 1) the refusal goes to the v1 rewrite, which refuses the same reading",
      "resolve": {
       "kind": "new",
       "standalone": "What is the placement rate each month in 2026?",
@@ -1443,15 +1443,14 @@
      },
      "rewrite": "What is the placement rate each month in 2026?",
      "expect": {
-      "status": "answered",
+      "status": "unclear",
       "kind": "none",
-      "reason": "clarify",
+      "reason": "unclear_rewrite",
       "model": true,
       "record": false,
       "ran_none": true,
       "detail": "rewrite_scope",
       "pending": null,
-      "answer": "I could not tell how this goes on from the last query (number of Interviews by month, where Interview Outcome = 'Offer Received', 2026 (2026-01-01 to 2026-10-31), as a chart). Please ask the full question.",
       "plan": {
        "calls": [
         {
@@ -1473,7 +1472,11 @@
        ],
        "show_chart": true,
        "age": 1
-      }
+      },
+      "rewrite": true,
+      "answer_has": [
+       "Please ask the full question"
+      ]
      }
     },
     {
@@ -2349,7 +2352,7 @@
     },
     {
      "q": "and the placement rate?",
-     "note": "the reading keeps 'March 2026' and drops 'since': it would run over March only, where the earlier answer ran from March to today; it asks, as at f90cd21b",
+     "note": "the reading keeps 'March 2026' and drops 'since': it would run over March only, where the earlier answer ran from March to today; it asks, as at f90cd21b; since the memory-live fixes of 2026-11-30 (fix 1) the refusal goes to the v1 rewrite, which refuses the same reading",
      "resolve": {
       "kind": "new",
       "standalone": "What is the placement rate each month in March 2026?",
@@ -2376,17 +2379,18 @@
       "The placement rate per month is shown.\nSource: the synthetic warehouse copy."
      ],
      "expect": {
-      "status": "answered",
+      "status": "unclear",
       "kind": "none",
-      "reason": "clarify",
+      "reason": "unclear_rewrite",
       "model": true,
       "record": false,
       "ran_none": true,
       "detail": "rewrite_period_lost",
       "pending": null,
       "answer_has": [
-       "Please ask the full question."
-      ]
+       "Please ask the full question"
+      ],
+      "rewrite": true
      }
     }
    ]
@@ -2701,7 +2705,7 @@
     },
     {
      "q": "and the placement rate?",
-     "note": "the v6 reading sees no period in the lowercase 'jan': a reading that keeps '2026' would run over the whole year, where the earlier answer ran over January; it asks, as at f90cd21b",
+     "note": "the v6 reading sees no period in the lowercase 'jan': a reading that keeps '2026' would run over the whole year, where the earlier answer ran over January; it asks, as at f90cd21b; since the memory-live fixes of 2026-11-30 (fix 1) the refusal goes to the v1 rewrite, which refuses the same reading",
      "resolve": {
       "kind": "new",
       "standalone": "What is the placement rate each week in 2026?",
@@ -2728,17 +2732,18 @@
       "The placement rate per week is shown.\nSource: the synthetic warehouse copy."
      ],
      "expect": {
-      "status": "answered",
+      "status": "unclear",
       "kind": "none",
-      "reason": "clarify",
+      "reason": "unclear_rewrite",
       "model": true,
       "record": false,
       "ran_none": true,
       "detail": "rewrite_period_lost",
       "pending": null,
       "answer_has": [
-       "Please ask the full question."
-      ]
+       "Please ask the full question"
+      ],
+      "rewrite": true
      }
     }
    ]

@@ -214,6 +214,21 @@ _ON_THE_PLAN = (_RANKING_WORDS | _followup._COMPARE_WORDS
                 | frozenset("top bottom why explain kyun kyon reason reasons".split()))
 #: What the resolver hands to the v1 path in on mode (fix 1): every reply but these.
 _KEPT_REPLIES = frozenset({"small_talk", "ask_full", "not_local", "use_rewrite", "resolver_error"})
+#: Refusals that keep a wrong answer out and that the v1 path has no check for, so they stay (fix 1): a business-term
+#: contract the change would break (candidates, placements, support performance), a field the org removed, and the
+#: owner's decision of 2026-11-25 (items 7 and 8) that a reading right after a patch keeps the plan's filters and
+#: grouping (the v1 rewrite would run the reading that drops them).
+_KEPT_DETAILS = frozenset({"check_term_reject", "field_removed", "rewrite_filter_lost", "rewrite_grouping_lost"})
+
+
+def _made_long_ago(state: Any, today: dt.date) -> bool:
+    """The state's ``made_at`` (ISO time with its zone, written by the caller) falls before the day before ``today``
+    (the business date; a day of slack for the zones of the two). An empty or unreadable time is never long ago."""
+    try:
+        made = dt.datetime.fromisoformat(str((state or {}).get("made_at") or ""))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return made.date() < today - dt.timedelta(days=1)
 
 
 def _points_back(text: Any) -> bool:
@@ -225,6 +240,16 @@ def _points_back(text: Any) -> bool:
     have = set(_followup._words(text)) - names
     return bool(have & (_POINTER_WORDS | _followup._BACK | _followup._TURN_WORDS)) or _followup._typed_pointer(
         text) or bool(_followup._TURN_RE.search(text) or _followup._THAT_NUMBER_RE.search(text))
+
+
+def _display_ask(text: Any) -> bool:
+    """The typed words ask for a chart or a table (``agent/display.py``: "visualize it", "as a table"); a fault is no
+    ask."""
+    try:
+        d = _display.split(str(text or ""))
+        return bool(d.chart or d.table or "chart" in d.refused)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _points_at_a_thing(text: Any) -> bool:
@@ -881,9 +906,12 @@ class _Job:
                                 max_calls=max_calls)
         self.plan = self.checked.plan
         self.age = self.plan["age"] if self.plan else None
-        #: the model may patch it; the gap and the age decide whether the patch asks first
-        self.plan_ok = self.plan is not None and self.age <= max_age
-        self.usable = qs.usable(self.checked, self.gap, max_age)
+        #: the model may patch it; the gap and the age decide whether the patch asks first. A plan made before the
+        #: business day before ``today`` is never offered (:func:`_made_long_ago`; memory-live fixes of 2026-11-30: a
+        #: state stored while memory was in shadow, or days ago, is no context for today's question)
+        self.expired = self.plan is not None and _made_long_ago(self.checked.state, today)
+        self.plan_ok = self.plan is not None and self.age <= max_age and not self.expired
+        self.usable = qs.usable(self.checked, self.gap, max_age) and not self.expired
         self.fresh = self.usable and self.age == 0
         last = (self.checked.state or {}).get("last") or {}
         #: the plan answered the very last answer with a patch or a shortcut, so that answer's Read-as line is the plan
@@ -898,6 +926,8 @@ class _Job:
         self.info: dict[str, Any] = {"gap": self.gap, "age": self.age if self.age is not None else -1,
                                      "plan": self.plan is not None, "usable": self.usable,
                                      "pending_strict": self.pending is not None}
+        if self.expired:
+            self.info["expired"] = True
 
     # -- the inputs
     def _strict(self, strict: Any) -> bool:
@@ -1507,10 +1537,11 @@ class _Job:
             if self.plan_ok and self._stands_alone(q):
                 # memory-live fix 2: a complete question with a subject of its own is never a patch of the plan
                 return self._new(3, "new", q, detail="stands_alone")
-            if self.plan_ok and self.gap == 0 and self.age >= 1 and _points_at_a_thing(q):
+            if self.plan_ok and self.gap == 0 and self.age >= 1 and _points_at_a_thing(q) and not _display_ask(q):
                 # memory-live fix 3: the last answer has no record plan (a knowledge answer): "that team" points at
                 # the latest turns, which the v1 rewrite reads; the older plan is never patched for it. After a gap
-                # the confirm rules read it as before (D10)
+                # the confirm rules read it as before (D10), and so does a chart or table ask ("visualize it": only
+                # records draw), which confirms the plan (D13)
                 return self._use_rewrite(3, "stale_pointer")
         return self._model(llm, call, self.pending if with_choices else None)
 
@@ -1634,10 +1665,12 @@ def settle(res: Resolution) -> Resolution:
     answers it as ``SFA_MEMORY=off`` does. Its ``detail`` is kept and ``info["handed"]`` is the reason it had. Kept as
     they are: every run (new, patch, about_answer), small talk, the person's own "No, I'll ask in full", the
     local-endpoint refusal, a resolver fault (its caller falls back already), a clarify with choices to pick (a
-    confirm, a did-you-mean, the links or the model's readings) and the coded clarify (``missing``: what is missing,
-    named; development B). Never raises."""
+    confirm, a did-you-mean, the links or the model's readings), the coded clarify (``missing``: what is missing,
+    named; development B) and the refusals that keep a wrong answer out (:data:`_KEPT_DETAILS`: a term contract, a
+    removed field, a reading that drops the plan's filter or grouping right after a patch). Never raises."""
     try:
-        if res.action != "reply" or res.reason in _KEPT_REPLIES or res.pending is not None or res.missing:
+        if res.action != "reply" or res.reason in _KEPT_REPLIES or res.pending is not None or res.missing \
+                or res.detail in _KEPT_DETAILS:
             return res
         return dataclasses.replace(res, reason="use_rewrite", status="unclear", state_kind="unclear", text="",
                                    detail=res.detail or res.reason, error="", info=dict(res.info, handed=res.reason))

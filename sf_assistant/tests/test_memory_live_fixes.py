@@ -74,8 +74,8 @@ def _res(**kw):
 
 
 @pytest.mark.parametrize("res", [
-    _res(), _res(detail="check_term_reject"), _res(detail="check_unknown_field"), _res(detail="field_removed"),
-    _res(detail="unclear_plan"), _res(detail="bad_reply"),
+    _res(), _res(detail="check_top_of_what"), _res(detail="check_unknown_field"), _res(detail="unclear_plan"),
+    _res(detail="bad_reply"), _res(detail="rewrite_period_lost"),
     _res(reason="unclear_rewrite", status="unclear", state_kind="unclear", text="", detail="model_unclear"),
     _res(reason="call_failed", status="failed", text="", detail="call_failed", error="RuntimeError")])
 def test_a_reply_that_only_refuses_goes_to_the_v1_path(res):
@@ -89,6 +89,8 @@ def test_a_reply_that_only_refuses_goes_to_the_v1_path(res):
     _res(reason="ask_full", status="unclear", detail="ask_full"),
     _res(reason="not_local", status="failed", detail="not_local"),
     _res(reason="resolver_error", status="failed", detail="resolver_error"),
+    _res(detail="check_term_reject"), _res(detail="field_removed"), _res(detail="rewrite_filter_lost"),
+    _res(detail="rewrite_grouping_lost"),
     _res(detail="confirm_age", pending={"choices": [{"n": 1, "label": "Yes"}, {"n": 2, "label": "No"}]}),
     _res(detail="which_link", pending={"choices": [{"n": 1, "label": "Department"}]}),
     _res(detail="model_unclear", missing=("number", "period")),
@@ -204,3 +206,26 @@ def test_a_follow_by_a_real_link_and_a_distinct_count_keep_their_rules():
     distinct["calls"][1]["args"]["count_distinct"] = "Team__c"
     assert _follow({"object": "Recruiter__c"}, distinct).code == "set_not_supported"
     assert _follow({"object": "Department__c"}).code == "no_link"   # no lookup from Department__c to the recruiters
+
+
+# ------------------------------------------------------------------------------------------------ old plans
+def _state(made_at):
+    plan = {"question": "q", "terms": {"keys": [], "text": "q"}, "show": {"chart": False, "type": None, "table": False},
+            "age": 0, "calls": [{"role": "main", "tool": "count_records", "args": {"object": "Recruiter__c"},
+                                 "nonempty": True}]}
+    return {"v": Q.STATE_VERSION, "made_at": made_at, "kb": "", "profile": None, "plan": plan, "pending": None,
+            "last": {"kind": "records", "reason": "", "op": None}}
+
+
+@pytest.mark.parametrize("made_at,expired", [("2026-10-13T09:00:00+05:30", False), ("2026-10-12T23:00:00-04:00", False),
+                                             ("2026-10-11T23:59:00+05:30", True), ("2026-09-01T10:00:00+05:30", True),
+                                             ("", False), ("not a time", False)])
+def test_a_plan_made_before_yesterday_is_never_offered(made_at, expired):
+    """Inventory point (a): states have no time limit, and a state stored while memory was in shadow, or days ago,
+    became context the moment memory went on. A plan made before the business day before today is now no plan the
+    model may patch (the age and gap rules stay as they were)."""
+    job = R._Job("list them", [], _state(made_at), 0, "", view=None, today=TODAY, profile=None, strict=None,
+                 max_calls=8, max_age=2, max_tokens=12000, shortcuts=True, charts_on=True, other_record_types=())
+    assert job.plan is not None
+    assert job.expired is expired and job.plan_ok is (not expired) and job.usable is (not expired)
+    assert R._made_long_ago({"made_at": made_at}, TODAY) is expired
