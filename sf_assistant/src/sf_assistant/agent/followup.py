@@ -539,9 +539,15 @@ def _self_anchored(question: str) -> bool:
     candidates") or a word about the chat or the rest of it ("previous", "same", "you listed", "your answer", "the
     other", "upar wale", "who else"): those still need the turns. Nor for a question of one part ("how many interviews
     did they give?", "how many offers did they make?"), whose "they" can mean anyone of the turns, nor for one with no
-    pointer at all. Known gaps, refused as before: a pointer in the same part as its noun ("list the candidates who got
-    offers with the interviews they attended"), and a "they" that means a person of the turns although people stand
-    earlier in the question ("show the candidates. how many did they hire?"), which only the words can not tell."""
+    pointer at all.
+    Memory-live fixes of 2026-11-30 (a live refusal of "how many candidates are placed and how many of those have
+    attempted how many interviews on which date"): "of those", "for these" before a word is a group pointer of a group
+    noun before it ("in that stage" is not), and a group or thing pointer ("them", "those", "it", "unke"; never "they")
+    may also have its noun before it in its own part, when that part opens an ask ("how many recruiters joined in 2025
+    and how many of them are still active" either way). Known gaps, refused as before: a "they" in the same part as
+    its people ("list the candidates who got offers with the interviews they attended"), and a "they" that means a
+    person of the turns although people stand earlier in the question ("show the candidates. how many did they
+    hire?"), which only the words can not tell."""
     words = _words(question)
     if (not words or words[0] in _FRAGMENT_LEADS or tuple(words[:2]) in _FRAGMENT_PAIRS or _no_topic(question)
             or (_TURN_WORDS | _LEAN_WORDS - {"bhi"}) & set(words) or _TURN_RE.search(question)
@@ -568,35 +574,53 @@ def _self_anchored(question: str) -> bool:
         return bool(said) and (said[0] in _REQUEST_WORDS or bool(set(said) & _HI_REQUEST_WORDS)
                                or ("list", "do") in zip(said, said[1:]))
 
-    pointed: list[tuple[int, int, frozenset[str] | set[str]]] = []    # (where, how far, what it needs before it)
+    # (where, how far, what it needs before it, whether the same part may name it)
+    pointed: list[tuple[int, int, frozenset[str] | set[str], bool]] = []
     for m in _WORD_RE.finditer(question):
         word = m.group(0).casefold()
         if word in _POINT_WORDS:
             if word not in _GROUP_POINTERS:
                 return False
-            pointed.append((m.start(), m.end(), _PEOPLE_NOUNS if word in _AGENT_POINTERS else _GROUP_NOUNS))
+            pointed.append((m.start(), m.end(), _PEOPLE_NOUNS if word in _AGENT_POINTERS else _GROUP_NOUNS,
+                            word not in _AGENT_POINTERS))
     for m in _THAT_NOUN_RE.finditer(question):
         noun = m.group(1).casefold()
         if noun in _THING_NOUNS or _noun_stem(noun) in _THING_NOUNS:
-            pointed.append((m.start(), m.end(), {_noun_stem(noun), noun}))
+            pointed.append((m.start(), m.end(), {_noun_stem(noun), noun}, True))
     for m in _POINTED_RE.finditer(question):
-        if any(at < m.end() and m.start() < end for at, end, _ in pointed):
+        if any(at < m.end() and m.start() < end for at, end, _w, _s in pointed):
+            continue
+        group = _OF_THOSE_RE.match(m.group(0))
+        if group:   # "how many of those have ...", "for these": a group of a noun before it (live, 2026-11-30)
+            at = m.start() + group.start(1)
+            pointed.append((at, at + len(group.group(1)), _GROUP_NOUNS, True))
             continue
         if not re.fullmatch(r"(?:it|that|this|those|these)\W*", m.group(0), re.IGNORECASE):
             return False
-        pointed.append((m.start(), m.end(), _THING_NOUNS))
+        pointed.append((m.start(), m.end(), _THING_NOUNS, True))
     if not pointed:
         return False
-    with_pointer = {part(at) for at, _, _ in pointed}
+    with_pointer = {part(at) for at, _e, _w, _s in pointed}
     if not all(asks(parts[i]) for i in with_pointer):
         return False
-    named = [(part(m.start()), m.group(0).casefold()) for m in _WORD_RE.finditer(question)
+    named = [(part(m.start()), m.start(), m.group(0).casefold()) for m in _WORD_RE.finditer(question)
              if m.group(0).casefold() in _THING_NOUNS]
     anchors = {i for i, text in enumerate(parts) if i not in with_pointer and opens_an_ask(text)}
-    return all(any(where in anchors and where < part(at) and (noun in wanted or _noun_stem(noun) in wanted)
-                   for where, noun in named) for at, _, wanted in pointed)
+
+    def anchored(at: int, wanted: Any, same_part: bool) -> bool:
+        # an earlier part that asks names it; or, for a group or thing pointer (never "they": who did it is people
+        # of the turns too), the same part names it before the pointer and opens an ask itself (memory-live fixes)
+        return any((noun in wanted or _noun_stem(noun) in wanted)
+                   and ((where in anchors and where < part(at))
+                        or (same_part and where == part(at) and start < at and opens_an_ask(parts[where])))
+                   for where, start, noun in named)
+
+    return all(anchored(at, wanted, same) for at, _e, wanted, same in pointed)
 
 
+#: the pointer of ``_POINTED_RE``'s "of those h..." form: a preposition, then "those" or "these" as a pronoun (group 1;
+#: "in that stage" is a demonstrative of its noun, never a group of the question)
+_OF_THOSE_RE = re.compile(r"(?:have|has|had|with|for|of|on|in|at|from|to|by)\s+(those|these)\s", re.IGNORECASE)
 def _name_token(token: str) -> bool:
     """A word that can name someone: capitalised, no record number (it holds a digit), no month or day, no "I"."""
     return (token[:1].isupper() and not any(ch.isdigit() for ch in token)

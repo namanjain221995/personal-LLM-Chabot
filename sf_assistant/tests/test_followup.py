@@ -1025,7 +1025,7 @@ def test_a_typing_slip_in_such_a_question_stays_as_typed():
     "show the interviews. what is his email?", "list candidates. and uska email?",
     "list the candidates. plot this placement rate", "show the offers and plot that number",
     "show the candidates. what about the second one?", "show the candidates. who is that person?",
-    "show the offers. how many are in that stage?", "show the offers. how many of those joined?",
+    "show the offers. how many are in that stage?",
     "give me the interviews. how many applications did these candidates make?",
     # a word about the chat or the rest of it, a contact ask
     "show interviews. how many did they cancel same as before?", "list the candidates. who else did they hire?",
@@ -3395,3 +3395,38 @@ def test_r2_a_rewritten_count_that_still_lacks_its_number_or_period_asks():
     typed = "Who hosted more interviews, Echo One or Delta Person?"
     assert F._vague_count(typed, typed) == ()
     assert F._vague_count("how many hosted more than 3 interviews last years", "x last years") == ("period",)
+
+
+# ------------------------------------------------- memory-live fixes of 2026-11-30: an echo that names its own group
+# The live refusal (memory shadow, the v1 path): "how many candidates are placed and how many of those have attempted
+# how many interviews on which date." came back word for word and code refused it as a fragment, because "of those"
+# was no pointer _self_anchored read. A pointer at a group or a thing after the noun it goes back to, in the same
+# question, now keeps the echo; the true fragments still refuse. Made-up shapes; the first is the live one.
+OWN_GROUP = [
+    "how many candidates are placed and how many of those have attempted how many interviews on which date.",
+    "how many recruiters joined in 2025 and how many of them are still active",
+    "show the offers of 2025 and which of those were accepted",
+    "list the candidates placed this year and the interviews of those",
+    "show the offers. how many of those joined?",
+    "list all interviews of last month and how many of these were cancelled",
+    # Hinglish
+    "kitne candidates placed hain aur unke kitne interviews hue",
+    "kitne recruiters Dept One mein hain aur unke interviews kitne hain",
+]
+
+
+@pytest.mark.parametrize("typed", OWN_GROUP)
+def test_an_echo_whose_pointer_goes_back_to_a_group_it_names_runs_as_typed(typed):
+    assert F._self_anchored(typed)
+    for turns in (M_J, M_C, M_COUNT):
+        assert F.rewrite(typed, turns, FakeLLM(reply=typed)) == F.Rewrite(F.OK, typed)
+
+
+@pytest.mark.parametrize("typed", ["how many of those?", "and them?", "what about those?", "aur unke?",
+                                   "how many of those have attempted interviews", "and how many of them joined?",
+                                   "how many are in that stage?", "show the offers. how many are in that stage?",
+                                   "how many interviews did they give?", "list the offers and how many interviews they "
+                                   "had", "how many candidates did they hire?"])
+def test_the_true_fragments_still_refuse_after_the_own_group_fix(typed):
+    assert not F._self_anchored(typed)
+    assert F.rewrite(typed, M_J, FakeLLM(reply=typed)) == F.Rewrite(F.UNCLEAR, reason="fragment_echo")
