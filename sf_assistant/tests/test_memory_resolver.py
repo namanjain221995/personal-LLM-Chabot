@@ -274,9 +274,10 @@ def test_display_stop_words_turn_the_chart_off_on_a_charted_plan():
 def test_shortcuts_need_a_fresh_plan_and_their_switch():
     assert _shadow("visualize it").reason == "shortcut"
     assert _shadow("visualize it", gap=1).action == "model"                        # gap: never a shortcut
-    # C4 after a knowledge answer, changed by the memory-live fixes of 2026-11-30 (fix 3): "it" points at the latest
-    # turns, so the v1 rewrite reads it; the older plan is not patched
-    after = _shadow("visualize it", state=_mr_state(age=1))
+    assert _shadow("visualize it", state=_mr_state(age=1)).action == "model"       # C4: after a knowledge answer
+    # memory-live fixes of 2026-11-30 (fix 3): a pointer at a thing after a knowledge answer goes to the v1 rewrite,
+    # which reads the latest turns; a chart ask stays with the plan's confirm (only records draw)
+    after = _shadow("list them", state=_mr_state(age=1))
     assert (after.action, after.reason, after.detail) == ("reply", "use_rewrite", "stale_pointer")
     assert _shadow("visualize it", shortcuts=False).action == "model"               # SFA_MEMORY_SHORTCUTS off
     assert _shadow("visualize it", state=None).action == "model"                    # no plan: as a rewrite
