@@ -1289,6 +1289,28 @@ class Settings:
         # columns) — over it, the file falls back to profile-only.
         self.profile_full_rows_max: int = _int("PROFILE_FULL_ROWS_MAX", 200)
         self.profile_full_chars: int = _int("PROFILE_FULL_CHARS", 60000)
+        # Mixed turns (option B, 2026-12-02): a message that carries a
+        # dataset NEXT TO documents or images. The document (or vision)
+        # engine also gets the dataset's stored profile rendered as tables,
+        # built only from the uploads row, never by reading the file again
+        # (engines/dataset_tables.py). Effective only while dataset uploads
+        # are on. False is the kill switch: the documents still answer and
+        # the model is told a spreadsheet was saved for later questions.
+        self.mixed_dataset_turns_enabled: bool = _bool("MIXED_DATASET_TURNS_ENABLED", True)
+        # The whole block, every dataset of the turn (the document excerpt
+        # has its own DOC_CONTEXT_CHARS beside it).
+        self.mixed_dataset_turn_chars: int = _int("MIXED_DATASET_TURN_CHARS", 48000)
+        # One dataset's share: min(this, TURN / number of datasets).
+        self.mixed_dataset_each_chars: int = _int("MIXED_DATASET_EACH_CHARS", 24000)
+        # Sheets or files rendered per dataset; the rest are only named.
+        self.mixed_dataset_max_tables: int = _int("MIXED_DATASET_MAX_TABLES", 10)
+        # Columns described per table, and columns shown in the row preview.
+        self.mixed_dataset_list_columns: int = _int("MIXED_DATASET_LIST_COLUMNS", 60)
+        self.mixed_dataset_row_columns: int = _int("MIXED_DATASET_ROW_COLUMNS", 30)
+        # File, sheet and column names are clipped to this many characters.
+        self.mixed_dataset_name_chars: int = _int("MIXED_DATASET_NAME_CHARS", 100)
+        # Per-column statistics text per dataset; past it, names only.
+        self.mixed_dataset_agg_chars: int = _int("MIXED_DATASET_AGG_CHARS", 8000)
 
         # --- Phase 1: web search (all off by default; SearXNG is the free,
         # self-hosted default provider once SEARXNG_URL is set). ---
