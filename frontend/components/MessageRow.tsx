@@ -944,13 +944,21 @@ function MessageRowImpl({
             // its OWN chip at its own index, so every card opens, previews
             // and re-attaches the right file. The single-pdfName block below
             // keeps rendering one-document and legacy messages unchanged.
-            const docEntries = (message.meta?.attachments ?? []).filter(
-              (a) => a.kind === 'pdf' || a.kind === 'video',
-            );
+            //
+            // Option B (2026-12-02): a dataset can sit next to documents and
+            // videos, so it gets a card here too, and every card carries its
+            // REAL index in `meta.attachments` — the index the file space,
+            // the upload ref and the reuse path all count in.
+            const docEntries = (message.meta?.attachments ?? [])
+              .map((entry, index) => ({ entry, index }))
+              .filter(
+                ({ entry }) =>
+                  entry.kind === 'pdf' || entry.kind === 'video' || entry.kind === 'dataset',
+              );
             if (docEntries.length <= 1) return null;
             return (
               <div className="mb-1.5 flex flex-col items-end gap-1.5">
-                {docEntries.map((entry, i) => (
+                {docEntries.map(({ entry, index: i }) => (
                   <OpenableAttachment
                     key={i}
                     messageId={message.id}
@@ -993,7 +1001,7 @@ function MessageRowImpl({
           })()}
           {message.pdfName &&
             ((message.meta?.attachments ?? []).filter(
-              (a) => a.kind === 'pdf' || a.kind === 'video',
+              (a) => a.kind === 'pdf' || a.kind === 'video' || a.kind === 'dataset',
             ).length ?? 0) <= 1 && (
             <div className="mb-1.5 flex flex-col items-end">
               {/* Same chip, now a real control (NEW-09). The classes below are
