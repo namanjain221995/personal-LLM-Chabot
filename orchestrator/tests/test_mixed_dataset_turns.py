@@ -581,3 +581,49 @@ def test_a_mixed_turn_writes_no_saved_fact(mixed, alice, monkeypatch):
     _chat(alice, message="my name is Sam, compare these", conversation_id=conv, images=[_png()],
           dataset_uploads=[{"upload_id": sheet, "name": "sales.xlsx"}])
     assert seen == [True]
+
+
+# ------------------------------------------- the dataset engine's own rows --
+
+
+def test_the_dataset_engine_reads_only_dataset_rows(monkeypatch):
+    """BE-6. A chat holding a document and a dataset: the dataset turn's
+    prompt and meta name the dataset only, never "invoice.pdf: no profile"."""
+    import types
+
+    from app import continuation
+    from app import db as app_db
+    from app.engines import dataset as engine
+
+    rows = [
+        {"id": UPLOAD_B, "filename": "invoice.pdf", "bytes": 9, "status": "ready", "notes": "document",
+         "profile": None},
+        {"id": UPLOAD_C, "filename": "clip.mp4", "bytes": 9, "status": "ready", "notes": "video", "profile": None},
+        _table_row({"file": "numbers.csv", "kind": "table", "rows": 1, "columns": [{"name": "a"}],
+                    "sample_rows": [{"a": 1}]}),
+    ]
+    monkeypatch.setattr(app_db, "get_uploads", lambda conversation_id: [dict(r) for r in rows])
+
+    async def same(conversation_id, uploads, *rest):
+        return uploads
+
+    monkeypatch.setattr(engine, "_with_figures", same)
+    monkeypatch.setattr(engine, "_with_cross", same)
+    seen: dict = {"meta": []}
+
+    async def fake_long(messages, *, on_delta, **kw):
+        seen["messages"] = messages
+        await on_delta("token", "ok\n")
+        return types.SimpleNamespace(truncated=False, segment_count=1, stop_reason="", as_meta=lambda: {})
+
+    monkeypatch.setattr(continuation, "stream_long_completion", fake_long)
+
+    async def emit(kind, payload):
+        if kind == "meta":
+            seen["meta"].append(payload)
+
+    asyncio.run(engine.run_dataset_engine("what is in it?", "conv-be6", [], emit))
+    prompt = json.dumps(seen["messages"], ensure_ascii=False)
+    assert "numbers.csv" in prompt
+    assert "invoice.pdf" not in prompt and "clip.mp4" not in prompt
+    assert [d["filename"] for d in seen["meta"][-1]["datasets"]] == ["numbers.csv"]
