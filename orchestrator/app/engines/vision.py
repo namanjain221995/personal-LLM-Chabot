@@ -1072,6 +1072,8 @@ async def run_vision_engine(
     max_tokens: Optional[int] = None,
     conversation_id: Optional[str] = None,
     total_pictures: int = 0,
+    data_block: str = "",
+    data_meta: Optional[list] = None,
 ) -> str:
     """Answer about attached image(s) at the effort the caller asked for.
 
@@ -1090,6 +1092,11 @@ async def run_vision_engine(
     `total_pictures` is a follow-up's: how many pictures the remembered
     message carried, when image_memory kept only its first ones. The notes
     then say how many of THAT message's pictures the model saw.
+
+    `data_block` / `data_meta`: a spreadsheet sent WITH the pictures (option
+    B, 2026-12-02), exactly as engines/document.run_pdf_engine_multi takes
+    them. The block is reserved before the pictures are fitted and rides as
+    its own text part; `_SYSTEM` does not change.
     """
     imgs = [images] if isinstance(images, str) else list(images or [])
     if not imgs:
@@ -1097,13 +1104,20 @@ async def run_vision_engine(
 
     level = llm.normalize_effort(effort)
     # Any number of pictures, fitted to what one call can read (above).
-    fitted = await fit_for_model(imgs)
+    if data_block:
+        from .. import context as _context
+
+        fitted = await fit_for_model(imgs, reserved_tokens=_context.estimate_tokens(data_block))
+    else:
+        fitted = await fit_for_model(imgs)
     if total_pictures > fitted.total:
         fitted = dataclasses.replace(fitted, total=total_pictures, earlier=True)
     imgs = fitted.images
     user_content = build_user_content(message + extraction_hint(message), imgs)
     if fitted.model_note():
         user_content.append({"type": "text", "text": fitted.model_note()})
+    if data_block:
+        user_content.append({"type": "text", "text": "\n\n" + data_block})
 
     # Is the picture legible at all? Measured from the pixels, in
     # milliseconds, before anything is sent (engines/image_quality.py). The
@@ -1243,5 +1257,9 @@ async def run_vision_engine(
     # invoice/contract fields already reach the user inside the streamed
     # answer's fenced ```json block; there is no `extracted` meta key in the
     # contract, so nothing else is emitted.
-    await emit("meta", {"route": "vision"})
+    meta: dict = {"route": "vision"}
+    if data_block and data_meta:
+        # Like the dataset route's: a chat holding the tables stays private.
+        meta["datasets"] = list(data_meta)
+    await emit("meta", meta)
     return answer

@@ -966,7 +966,6 @@ def _client(
     `unbounded_read=True` means NO read timeout (no-timeout /v1), and always
     comes with the KEEPALIVE transport — an unbounded read on a socket that
     cannot detect a vanished peer is a leak, not a feature."""
-    import httpx
     from openai import AsyncOpenAI  # cheap, but keep out of module import path
 
     read: Optional[float]
@@ -987,7 +986,13 @@ def _client(
         if cached is not None:
             _CLIENTS.move_to_end(key)
             return cached
-    timeout = httpx.Timeout(
+    # WHY (2026-12-02): the Timeout, like the transport below, must come from the
+    # httpx package the installed openai client is built on. From openai 3.62
+    # (httpx2 2.17) the client rejects an `httpx.Timeout` with "Invalid timeout:
+    # expected a number, `None`, a tuple or `httpx2.Timeout`", so every client
+    # build raised TypeError and no model call could start.
+    client_httpx = _openai_httpx_module()
+    timeout = client_httpx.Timeout(
         connect=settings.llm_connect_timeout,
         read=read,
         write=settings.llm_write_timeout,
@@ -1002,15 +1007,9 @@ def _client(
         # `httpx2`, which rejects an `httpx.AsyncHTTPTransport` with an
         # AssertionError surfaced as APIConnectionError — every no-read-timeout
         # generation failed before a byte was sent. openai 1.x builds on `httpx`.
-        client_httpx = _openai_httpx_module()
         extra["http_client"] = DefaultAsyncHttpxClient(
             transport=client_httpx.AsyncHTTPTransport(socket_options=keepalive_socket_options()),
-            timeout=client_httpx.Timeout(
-                connect=settings.llm_connect_timeout,
-                read=read,
-                write=settings.llm_write_timeout,
-                pool=settings.llm_write_timeout,
-            ),
+            timeout=timeout,
         )
     client = AsyncOpenAI(
         base_url=base_url,

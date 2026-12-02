@@ -1981,21 +1981,29 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
       // `attachments[0]`. The composer keeps attach order, so a photo picked
       // before a PDF made `first` the photo: no `meta.attachments`, no
       // `pdfName`, and a small inline document that never reached the model
-      // or history at all. A dataset still stands alone (the composer
-      // enforces it), so finding it anywhere is the same as finding it first.
+      // or history at all. The composer keeps at most ONE dataset per message
+      // (option B, 2026-12-02), wherever it sits among the other files.
       const isPdf = docAttachments.length > 0;
       const dataset = attachments.find((a) => a.kind === 'dataset') ?? null;
       const isDataset = dataset !== null;
       // 2026-09-09: videos ALWAYS travel by reference (purpose=video); the
       // server starts the analysis the moment the bytes land.
       const videoAttachments = attachments.filter((a) => a.kind === 'video');
+      // Images, documents and (option B, 2026-12-02) a dataset COEXIST in a
+      // message. A dataset-only turn still answers through the dataset
+      // engine; a MIXED one — a dataset next to a document or a photo — is
+      // answered by the document or vision engine, which also reads the
+      // dataset's stored profile as tables (`dataset_uploads`).
+      const images = attachments.filter((a) => a.kind === 'image');
+      const mixed = isDataset && (docAttachments.length > 0 || images.length > 0);
+      // D7: on a mixed turn the documents ALWAYS travel by reference, so a
+      // small document and a large one take the same road next to a dataset
+      // (and none is ever left behind by the upload-first send below).
       const needsDocUpload =
         docAttachments.length > 1 ||
         docAttachments.some((a) => !a.base64 && !!a.file) ||
-        videoAttachments.length > 0;
-      // Images and documents COEXIST in a message since 2026-09-02; only a
-      // dataset still stands alone (it answers through its own engine).
-      const images = attachments.filter((a) => a.kind === 'image');
+        videoAttachments.length > 0 ||
+        (isDataset && docAttachments.length > 0);
       /**
        * Chat media (2026-10-02): the photos that actually TRAVEL — the ones
        * with bytes — and, index for index, the ids the server stores them
@@ -2058,6 +2066,16 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
           newIntentId();
         attachmentIds.set(a.clientId, chosen);
       }
+      if (dataset) {
+        // The dataset's identity, under the same rule: the composer's when it
+        // has one. Its entry is found by this id, never by position, because
+        // on a mixed turn it sits AFTER the documents and videos.
+        attachmentIds.set(
+          dataset.clientId,
+          (dataset as Attachment & { attachment_id?: string }).attachment_id ??
+            newIntentId(),
+        );
+      }
       const userMessage: ChatMessage = {
         id: newId(),
         role: 'user',
@@ -2095,28 +2113,11 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
                       // first ever received its durable server id. Videos
                       // follow the documents, in the same order the upload
                       // loop below walks them, so ids link back correctly.
-                      attachments: isDataset
-                        ? [
-                            {
-                              name: dataset?.name ?? 'file',
-                              kind: 'dataset' as const,
-                              ...(dataset
-                                ? {
-                                    // The composer's identity when it has one,
-                                    // for the same reason as the loop above.
-                                    attachment_id:
-                                      (dataset as Attachment & {
-                                        attachment_id?: string;
-                                      }).attachment_id ?? newIntentId(),
-                                  }
-                                : {}),
-                              ...(dataset?.file
-                                ? { bytes: dataset.file.size }
-                                : {}),
-                              upload_state: 'uploading' as const,
-                            },
-                          ]
-                        : uploadable.map((a) => ({
+                      // The dataset, when there is one, comes LAST (option B,
+                      // 2026-12-02); a dataset-only turn is the single entry
+                      // it always was.
+                      attachments: [
+                        ...uploadable.map((a) => ({
                             name: a.name,
                             kind: a.kind === 'video' ? ('video' as const) : ('pdf' as const),
                             // The durable identity of THIS file, carried
@@ -2133,6 +2134,18 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
                               ? ('uploading' as const)
                               : ('selected' as const),
                           })),
+                        ...(dataset
+                          ? [
+                              {
+                                name: dataset.name ?? 'file',
+                                kind: 'dataset' as const,
+                                attachment_id: attachmentIds.get(dataset.clientId),
+                                ...(dataset.file ? { bytes: dataset.file.size } : {}),
+                                upload_state: 'uploading' as const,
+                              },
+                            ]
+                          : []),
+                      ],
                     }
                   : {}),
               }
@@ -2156,9 +2169,14 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
       // document 0 shared a slot, and clicking the photo opened the PDF.
       const held = (list: Attachment[]) =>
         list.map((a) => (a.file ? { name: a.name, mime: a.file.type, blob: a.file } : null));
+      // Option B: the file space follows `meta.attachments` index for index —
+      // documents, then a hole per video (its bytes are never held here), then
+      // the dataset. A turn with no dataset keeps the list it always had.
       rememberAttachmentFiles(
         userMessage.id,
-        held(isDataset ? [dataset] : docAttachments),
+        dataset
+          ? [...held(docAttachments), ...videoAttachments.map(() => null), ...held([dataset])]
+          : held(docAttachments),
       );
       rememberAttachmentFiles(userMessage.id, held(images), 'image');
       // Keep the payloads in memory so regenerate/retry re-send the same
@@ -2171,31 +2189,33 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
       // in attach order because `resendOptionsFor` matches them to
       // `meta.attachments` by POSITION — never by name, since two files may
       // share one.
-      if (!isDataset) {
-        rememberAttachments(userMessage.id, [
-          ...sentImages.map((i) => ({
-            kind: 'image' as const,
-            name: i.name,
-            base64: i.base64,
-            // The id the server stores this photo under, so a resend sends
-            // the same `image_ids` as the first send did.
-            attachment_id: i.attachment_id,
+      //
+      // Option B (2026-12-02): a mixed turn's photos and documents are kept
+      // too. A dataset itself never is — it is resent by reference — and a
+      // dataset-only turn has nothing else, so it still remembers nothing.
+      rememberAttachments(userMessage.id, [
+        ...sentImages.map((i) => ({
+          kind: 'image' as const,
+          name: i.name,
+          base64: i.base64,
+          // The id the server stores this photo under, so a resend sends
+          // the same `image_ids` as the first send did.
+          attachment_id: i.attachment_id,
+        })),
+        ...docAttachments
+          .filter((d) => d.base64)
+          .map((d) => ({
+            kind: 'pdf' as const,
+            name: d.name,
+            base64: d.base64,
+            // The identity these bytes belong to, so a resend matches them
+            // to the right entry even when a sibling's upload moved the
+            // positions around (lib/attachments, fe-attach F1).
+            ...(attachmentIds.has(d.clientId)
+              ? { attachment_id: attachmentIds.get(d.clientId) }
+              : {}),
           })),
-          ...docAttachments
-            .filter((d) => d.base64)
-            .map((d) => ({
-              kind: 'pdf' as const,
-              name: d.name,
-              base64: d.base64,
-              // The identity these bytes belong to, so a resend matches them
-              // to the right entry even when a sibling's upload moved the
-              // positions around (lib/attachments, fe-attach F1).
-              ...(attachmentIds.has(d.clientId)
-                ? { attachment_id: attachmentIds.get(d.clientId) }
-                : {}),
-            })),
-        ]);
-      }
+      ]);
       // `turns` is everything STORED (sibling branches included); `context`
       // is the single path the model is sent.
       const turns = [...messagesRef.current, userMessage];
@@ -2275,15 +2295,19 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
          *    order is irrelevant.
          */
         void (async () => {
-          let docRefs: { upload_id: string; name: string }[] | null = null;
-          let videoRefs: { upload_id: string; name: string }[] | null = null;
+          // Written inside the upload helpers below, which TypeScript cannot
+          // follow — hence the widening casts, or both would read as `null`.
+          let docRefs = null as { upload_id: string; name: string }[] | null;
+          let videoRefs = null as { upload_id: string; name: string }[] | null;
           /** Entry lookup by identity — never by position. */
           const entryFor = (clientId: string) =>
             userMessage.meta?.attachments?.find(
               (a) => a.attachment_id === attachmentIds.get(clientId),
             );
           const failed: string[] = [];
-          if (needsDocUpload) {
+          /** This turn's dataset upload id, once it lands (option B). */
+          let datasetUploadId = null as string | null;
+          const uploadDocuments = async () => {
             // In PARALLEL (2026-09-03), and a document that started
             // uploading when it was attached (Composer.withEarlyUpload)
             // is only awaited, not sent twice. Five 60 MB files used to
@@ -2365,9 +2389,16 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
                   : `Uploaded ${landed.size} ${videoAttachments.length ? 'files' : 'documents'}.`,
               );
             }
-          } else {
+          };
+          /**
+           * The dataset's own rail, unchanged since NEW-14: chunked past
+           * CHUNK_THRESHOLD_BYTES, one plain POST otherwise. Option B
+           * (2026-12-02) only moved it into a helper so it can run NEXT TO
+           * the document uploads on a mixed turn, and links its entry by
+           * identity — on a mixed turn it is not `meta.attachments[0]`.
+           */
+          const uploadDataset = async (file: File) => {
             try {
-              const file = dataset?.file as File;
               let body: { detail?: string; files?: number; upload_id?: string };
               if (file.size > CHUNK_THRESHOLD_BYTES) {
                 // 2026-10-03 (LIMITS.md): a dataset has no size limit in the
@@ -2385,7 +2416,8 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
               // Link the turn to the server's durable uploads row, so the
               // persisted message names the exact attachment it was asked
               // about.
-              const entry = userMessage.meta?.attachments?.[0];
+              const entry = dataset ? entryFor(dataset.clientId) : undefined;
+              if (body.upload_id) datasetUploadId = body.upload_id;
               if (body.upload_id && entry) {
                 entry.id = body.upload_id;
                 entry.upload_state = 'uploaded';
@@ -2403,10 +2435,18 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
               // exported, so it has to be copy we wrote. The server's own
               // words go to the toast, where they are read once.
               failed.push(dataset?.name ?? 'the file');
-              const entry = userMessage.meta?.attachments?.[0];
+              const entry = dataset ? entryFor(dataset.clientId) : undefined;
               if (entry && !entry.id) entry.upload_state = 'interrupted';
             }
-          }
+          };
+          // Both groups at once, each settling on its own (rule 1 above): a
+          // failure on one side never cuts the other short, and lands in
+          // `failed` either way, so the rule below covers mixed turns too.
+          const datasetFile = dataset?.file ?? null;
+          await Promise.allSettled([
+            needsDocUpload ? uploadDocuments() : Promise.resolve(),
+            datasetFile ? uploadDataset(datasetFile) : Promise.resolve(),
+          ]);
 
           if (failed.length > 0) {
             // The request does NOT go out. Sending it would ask the model
@@ -2464,6 +2504,12 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
             // rejecting it as an empty request (which is what produced a 400
             // immediately after a perfectly successful upload).
             ...(isDataset ? { dataset: true } : {}),
+            // Option B (2026-12-02): a MIXED turn names its dataset upload, so
+            // the server reads it as tables next to the documents or photos.
+            // A dataset-only turn never sends it: its body is unchanged.
+            ...(mixed && datasetUploadId && dataset
+              ? { datasetUploads: [{ upload_id: datasetUploadId, name: dataset.name }] }
+              : {}),
             ...(docRefs?.length
               ? {
                   pdfUploads: docRefs,
@@ -2481,6 +2527,16 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
                         images: sentImages.map((i) => i.base64),
                         imageIds: sentImageIds,
                       }),
+                }
+              : {}),
+            // Photos with neither documents nor videos — a dataset next to a
+            // photo (option B). The photos used to ride only with one of
+            // those two, so they were silently dropped here. A dataset-only
+            // turn has none, so its body keeps its key set.
+            ...(!docRefs?.length && !videoRefs?.length && sentImages.length > 0
+              ? {
+                  images: sentImages.map((i) => i.base64),
+                  imageIds: sentImageIds,
                 }
               : {}),
           });
@@ -2816,6 +2872,9 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
         // is a dataset turn — otherwise a wordless one rebuilds the exact
         // NEW-14 request that has no message in it and 400s.
         dataset: resend.dataset,
+        // Option B: a mixed turn names its dataset again, so the answer is
+        // regenerated from the same tables (null on every other turn).
+        datasetUploads: resend.datasetUploads,
       });
     },
     [serverPhotosForResend, toast],
@@ -3011,6 +3070,7 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
         // The edit inherits the original turn's attachments, so it inherits
         // its dataset-ness too (see regenerate above).
         dataset: resend.dataset,
+        datasetUploads: resend.datasetUploads,
       });
     },
     [persist, serverPhotosForResend, toast],
@@ -3166,6 +3226,7 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
       pdfUploads: resend.pdfUploads,
       videoUploads: resend.videoUploads,
       dataset: resend.dataset,
+      datasetUploads: resend.datasetUploads,
     });
   }, [serverPhotosForResend, toast]);
 
@@ -3451,7 +3512,7 @@ export function ChatApp({ appName = DEFAULT_APP_NAME }: { appName?: string } = {
    * It resolves bytes down the full ladder (this tab's File, the persisted
    * image payload, then the orchestrator by upload_id), rebuilds a real `File`
    * and hands it to the composer. It does NOT bypass validation: the caps, the
-   * image ceiling, the PDF/dataset exclusivity and the refusals while
+   * image ceiling, the one-dataset-per-message rule and the refusals while
    * streaming or uploading all still apply, because this goes in through the
    * same front door a picked file does.
    */

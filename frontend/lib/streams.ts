@@ -1170,6 +1170,14 @@ export interface StartStreamOptions {
    */
   dataset?: boolean;
   /**
+   * Option B (2026-12-02): THIS turn's dataset upload, by reference, sent
+   * only when the turn also carries a document or an image ("compare the
+   * invoice PDF with this Excel"). The orchestrator then reads the stored
+   * profile as tables next to the documents. A dataset-only turn never sets
+   * it, so its body keeps exactly the key set it had.
+   */
+  datasetUploads?: { upload_id: string; name: string }[] | null;
+  /**
    * Salesforce Intelligence Mode: the answer to a clarifying question this
    * conversation is waiting on. Present → the server resumes the ORIGINAL
    * request with this answer folded in, instead of treating the message as a
@@ -1341,6 +1349,8 @@ export async function startStream(opts: StartStreamOptions): Promise<void> {
         // the key set it had — this is a proxy hint, not part of the contract
         // with the orchestrator, which never sees it.
         ...(opts.dataset ? { dataset: true } : {}),
+        // Option B: a mixed turn names its dataset upload; nothing else does.
+        ...(opts.datasetUploads?.length ? { dataset_uploads: opts.datasetUploads } : {}),
         ...(opts.clarification ? { clarification: opts.clarification } : {}),
         // V29: one logical send, however many times it is retried.
         ...(opts.intentId ? { intent_id: opts.intentId } : {}),

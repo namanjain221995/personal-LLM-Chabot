@@ -2711,6 +2711,14 @@ class ChatRequest(BaseModel):
     # The analysis is a detached job started at upload time; the chat turn
     # attaches to it (engines/video.py).
     video_uploads: Optional[List[dict]] = Field(default=None, fail_fast=True)
+    # 2026-12-02 (option B): the dataset(s) sent WITH documents or images in
+    # this message — [{"upload_id": "<32 hex>", "name": "sales.xlsx"}]. Sent
+    # only on such mixed turns; a dataset-only turn never carries it and
+    # answers from the conversation's uploads as before. Already uploaded
+    # (purpose=dataset) and profiled: the document or vision engine gets the
+    # stored profile as tables (engines/dataset_tables.py). The server reads
+    # at most `_MAX_DATASET_REFS`, and the uploads row's name wins.
+    dataset_uploads: Optional[List[dict]] = Field(default=None, fail_fast=True)
     # Phase 1: web search — "off" (never), "on" (force), "auto" (model decides).
     web_search: Literal["off", "auto", "on"] = "off"
     # Salesforce Intelligence Mode: the answer to a clarifying question this
@@ -2882,6 +2890,10 @@ class ChatRequest(BaseModel):
 #: (DOC_TURN_TEXT_CHARS): a thousand documents are not a thousand budgets, and
 #: none is read into memory whole past `_DOC_WHOLE_READ_BYTES`.
 _MAX_DOC_REFS = 999
+
+#: Datasets read beside a message's documents or images (option B,
+#: 2026-12-02). The composer sends one; the rest are named, never read.
+_MAX_DATASET_REFS = 3
 
 #: Archive members read as documents / attached as images. Extensions the
 #: expander trusts as text-bearing; everything else is sniffed, and true
@@ -3110,6 +3122,152 @@ async def _resolve_document_refs(
     if request.pdf_data:
         docs.append((request.pdf_filename, request.pdf_data))
     return docs, images, None
+
+
+def _mixed_dataset_turns_on() -> bool:
+    """Option B's kill switch, which needs dataset uploads on as well."""
+    return bool(settings.mixed_dataset_turns_enabled and settings.dataset_uploads_enabled)
+
+
+def _unique_dataset_ids(refs: Optional[Sequence]) -> list:
+    """The upload ids of `refs` in order, each once ('' for a ref with no
+    usable id). Duplicates go BEFORE the per-message cut, so [A, A, A, B]
+    reads A and B (QA finding 9)."""
+    ids: list = []
+    seen: set = set()
+    for ref in refs or ():
+        upload_id = str(ref.get("upload_id", "") or "") if isinstance(ref, dict) else ""
+        if upload_id in seen:
+            continue
+        seen.add(upload_id)
+        ids.append(upload_id)
+    return ids
+
+
+def _carried_dataset_ids(request: "ChatRequest") -> list:
+    """The dataset ids a mixed picture turn hands image memory, so a later
+    question about the picture sees the same spreadsheet (QA finding 1).
+    Only well-formed ids, at most `_MAX_DATASET_REFS`, and none at all while
+    option B is off: then the follow-up is exactly what it was before."""
+    if not request.dataset_uploads or not _mixed_dataset_turns_on():
+        return []
+    ids = [
+        i for i in _unique_dataset_ids(request.dataset_uploads)
+        if _re.fullmatch(r"[0-9a-f]{32}", i)
+    ]
+    return ids[:_MAX_DATASET_REFS]
+
+
+async def _resolve_dataset_refs(
+    request: "ChatRequest",
+    conversation_id: Optional[str],
+    rows: Sequence[dict],
+    refs: Optional[Sequence] = None,
+) -> tuple[list, list]:
+    """This message's datasets, sent beside its documents or images.
+    → (ready upload rows, notes in the app's own words).
+
+    `rows` are THIS conversation's uploads, so an id from another
+    conversation names nothing. Only a ready dataset row with a stored
+    profile is read; anything else is a note, never a turn error — the
+    documents and images still answer. Names come from the row, never from
+    the client, and no name or cell is logged. `refs` overrides the
+    request's `dataset_uploads` (a picture follow-up's remembered ids).
+    """
+    from .engines.dataset_tables import quoted_name
+
+    if not conversation_id or not _mixed_dataset_turns_on():
+        return [], []
+    ids = _unique_dataset_ids(request.dataset_uploads if refs is None else refs)
+    notes: list = []
+    if len(ids) > _MAX_DATASET_REFS:
+        more = len(ids) - _MAX_DATASET_REFS
+        notes.append(
+            f"{more:,} more spreadsheet{'s were' if more != 1 else ' was'} not read: "
+            f"one message reads at most {_MAX_DATASET_REFS}."
+        )
+        ids = ids[:_MAX_DATASET_REFS]
+    by_id = {str(r.get("id")): r for r in rows or () if isinstance(r, dict)}
+    ready: list = []
+    for upload_id in ids:
+        row = by_id.get(upload_id) if _re.fullmatch(r"[0-9a-f]{32}", upload_id) else None
+        if row is None:
+            notes.append("An attached spreadsheet could not be found.")
+            continue
+        name = quoted_name(row.get("filename") or "spreadsheet")
+        status = str(row.get("status") or "")
+        if status in ("uploading", "processing"):
+            notes.append(f"The spreadsheet {name} is still being read, so it is not part of this message.")
+        elif (
+            status != "ready"
+            or (row.get("notes") or "") in ("document", "video")
+            or row.get("profile") is None
+        ):
+            notes.append(f"The spreadsheet {name} could not be read as a table.")
+        else:
+            ready.append(row)
+    return ready, notes
+
+
+def _mixed_dataset_off_line(
+    request: "ChatRequest", rows: Sequence[dict], refs: Optional[Sequence] = None
+) -> str:
+    """What the engine is told when option B is switched off (contract 5).
+
+    The file names sit OUTSIDE the data fence, in the app's sentence, so a
+    name cannot carry the fence markers there (security L2, QA finding 2)."""
+    from .engines.dataset import _defanged
+    from .engines.dataset_tables import quoted_name
+
+    by_id = {str(r.get("id")): r for r in rows or () if isinstance(r, dict)}
+    names = []
+    ids = _unique_dataset_ids(request.dataset_uploads if refs is None else refs)
+    for upload_id in ids[:_MAX_DATASET_REFS]:
+        row = by_id.get(upload_id)
+        if row is not None:
+            names.append(_defanged(quoted_name(row.get("filename") or "spreadsheet")))
+    named = f" ({', '.join(names)})" if names else ""
+    return (
+        f"A spreadsheet{named} was attached too; it is saved for later questions "
+        "in this chat, but its contents are not part of this message."
+    )
+
+
+async def _mixed_dataset_block(
+    request: "ChatRequest",
+    conversation_id: Optional[str],
+    refs: Optional[Sequence] = None,
+) -> tuple[str, Optional[list]]:
+    """The data block a mixed turn hands the document or vision engine.
+    → (block text, meta `datasets` entries or None). Called only when the
+    request carries `dataset_uploads`, or, with `refs`, for a follow-up
+    about a picture whose turn carried those datasets."""
+    rows: list = []
+    if conversation_id:
+        try:
+            rows = await db.run_in_thread(db.get_uploads, conversation_id)
+        except Exception as exc:  # noqa: BLE001 — the documents still answer
+            logging.getLogger(__name__).warning(
+                "mixed turn: uploads unreadable (%s)", type(exc).__name__
+            )
+            rows = []
+    if not _mixed_dataset_turns_on():
+        return _mixed_dataset_off_line(request, rows, refs), None
+    from .engines.dataset_tables import render_dataset_tables, unreadable_tables
+
+    ready, notes = await _resolve_dataset_refs(request, conversation_id, rows, refs)
+    try:
+        tables = await asyncio.to_thread(render_dataset_tables, ready, notes)
+    except Exception as exc:  # noqa: BLE001 — a bad stored profile is a note
+        # The renderer is written to take any profile (dataset_tables.py), so
+        # this is the last line of defence: the documents and pictures still
+        # answer, and the model is told in the app's words. Only the type is
+        # logged, never the profile or a name (security L3, QA finding 4).
+        logging.getLogger(__name__).warning(
+            "mixed turn: spreadsheet tables not rendered (%s)", type(exc).__name__
+        )
+        tables = unreadable_tables(ready, notes)
+    return tables.text, (tables.meta or None)
 
 
 def _asks_about_an_attachment(
@@ -4473,6 +4631,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         request.pdf_data
         or request.pdf_uploads
         or request.video_uploads
+        or request.dataset_uploads
         or request.image_data
         or request.images_data
         or request.image_refs
@@ -4487,6 +4646,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         request.pdf_filename = None
         request.pdf_uploads = None
         request.video_uploads = None
+        request.dataset_uploads = None
         request.images = None
         request.image = None
         request.image_base64 = None
@@ -5197,7 +5357,10 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     "effort": request.effort,
                     "model_choice": request.model,
                     "has_attachments": bool(
-                        request.pdf_data or request.image_data or request.video_uploads
+                        request.pdf_data
+                        or request.image_data
+                        or request.video_uploads
+                        or request.dataset_uploads
                     ),
                     "history_messages_supplied": len(request.history_messages or ()),
                 },
@@ -5391,6 +5554,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                         request.pdf_data
                         or request.pdf_uploads
                         or request.video_uploads
+                        or request.dataset_uploads
                         or request.image_data
                         or request.image_refs
                     ),
@@ -5863,6 +6027,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                                     request.pdf
                                     or request.pdf_uploads
                                     or request.video_uploads
+                                    or request.dataset_uploads
                                     or request.images
                                     or request.image
                                     or request.image_base64
@@ -7157,6 +7322,14 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     attached = [
                         to_data_url(img) for img in (request.images_data or [])
                     ]
+                    # Option B (2026-12-02): a spreadsheet sent WITH the
+                    # documents reaches this engine as tables built from its
+                    # stored profile. Only a mixed turn passes the keywords,
+                    # so every other document turn makes exactly its old call.
+                    data_kwargs: dict = {}
+                    if request.dataset_uploads:
+                        data_block, data_meta = await _mixed_dataset_block(request, conv_key)
+                        data_kwargs = {"data_block": data_block, "data_meta": data_meta}
                     answer = await run_pdf_engine_multi(
                         text,
                         docs,
@@ -7173,6 +7346,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                         # not describe, only when this turn may use the web
                         # (engines/document.py, 2026-09-19).
                         web_search=bool(search_allowed),
+                        **data_kwargs,
                     )
             elif request.image_data:
                 # An attached image ALWAYS goes to the vision engine — text-only
@@ -7181,6 +7355,12 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                 from .engines import image_memory
                 from .engines.vision import run_vision_engine
 
+                # Option B: a spreadsheet sent with the pictures (see the
+                # document branch above); only a mixed turn passes these.
+                data_kwargs = {}
+                if request.dataset_uploads:
+                    data_block, data_meta = await _mixed_dataset_block(request, conv_key)
+                    data_kwargs = {"data_block": data_block, "data_meta": data_meta}
                 answer = await run_vision_engine(
                     text,
                     request.images_data,
@@ -7192,6 +7372,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     # so "Fast" on an image was the slowest path in the app.
                     effort=request.effort,
                     conversation_id=conv_key,
+                    **data_kwargs,
                 )
                 # The picture stays in the conversation for the next
                 # question about it (engines/image_memory.py).
@@ -7204,6 +7385,9 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     # the viewer is part of the key: image bytes never cross
                     # an account (engines/image_memory.py).
                     user_id=viewer,
+                    # Option B: the spreadsheet(s) sent with the picture
+                    # ride with it, for the follow-up below (QA finding 1).
+                    datasets=_carried_dataset_ids(request),
                 )
             elif image_followup_images:
                 # A second question about the image the person already sent.
@@ -7211,6 +7395,19 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                 # turn answers from the picture instead of denying it exists.
                 from .engines.vision import run_vision_engine
 
+                # PRECEDENCE (option B, QA finding 1): the picture route stays
+                # ahead of `dataset_ready`, as before. When the picture's own
+                # turn carried spreadsheet(s), the follow-up gets the picture
+                # AND those same tables, so "the total of that column" after
+                # a photo + spreadsheet message is not answered from the
+                # photo alone. A follow-up to a picture sent without one makes
+                # exactly its old call.
+                followup_data: dict = {}
+                if image_followup.datasets and _mixed_dataset_turns_on():
+                    data_block, data_meta = await _mixed_dataset_block(
+                        request, conv_key, refs=[{"upload_id": i} for i in image_followup.datasets]
+                    )
+                    followup_data = {"data_block": data_block, "data_meta": data_meta}
                 answer = await run_vision_engine(
                     text,
                     image_followup_images,
@@ -7221,6 +7418,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     # The memory keeps a turn's first pictures that fit its
                     # budget: the answer says how many of how many it saw.
                     total_pictures=image_followup.total,
+                    **followup_data,
                 )
             elif image_followup.unavailable:
                 # This turn IS about the picture, and the picture is not

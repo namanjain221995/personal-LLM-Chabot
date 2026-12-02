@@ -103,7 +103,7 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -222,6 +222,13 @@ class _Remembered:
     #: (QA 2026-10-03: it read 13 of 100 photos as if they were all). 0 is
     #: "as many as were kept".
     total: int = 0
+    #: Option B (2026-12-02): the dataset upload ids the picture turn carried
+    #: (a photo + spreadsheet message). A follow-up about the picture gets
+    #: the same spreadsheet tables (main.py), so "the total of that column"
+    #: is not answered from the photo alone (QA finding 1). In-process only:
+    #: the durable row does not carry it, so after a restart the follow-up
+    #: has the picture alone, as before option B.
+    datasets: Tuple[str, ...] = ()
 
 
 #: NOT named `_store`: `tests/test_exclusion_invariants.py` proves that the
@@ -607,8 +614,12 @@ def remember(
     question: str = "",
     answer: str = "",
     user_id: "Optional[object]" = None,
+    datasets: Sequence[str] = (),
 ) -> None:
     """Keep this turn's images for the rest of the conversation.
+
+    `datasets`: the dataset upload ids sent WITH the pictures (option B),
+    handed back by `followup` for a later question about the picture.
 
     main.py calls this inline from the async /chat handler, so nothing slow
     may run here on the event loop: an image over the budget is downscaled
@@ -633,13 +644,14 @@ def remember(
     token = object()
     _latest[key] = token
     total = len(images)
+    carried = tuple(str(d) for d in (datasets or ()) if d)
     if sum(len(img) for img in images) <= max_chars():
-        _keep(key, token, _fit(images), context, ident, total)
+        _keep(key, token, _fit(images), context, ident, total, carried)
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        _keep(key, token, _fit(images), context, ident, total)
+        _keep(key, token, _fit(images), context, ident, total, carried)
         return
     _remembered_images.pop(key, None)
     # BOTH halves drop the previous picture at once, not just this process's.
@@ -649,7 +661,9 @@ def remember(
     # replaced. The new row lands behind this delete (one writer thread).
     _forget_durable(ident)
     job = loop.run_in_executor(None, _fit, images)
-    job.add_done_callback(lambda done: _keep_when_fitted(key, token, done, context, ident, total))
+    job.add_done_callback(
+        lambda done: _keep_when_fitted(key, token, done, context, ident, total, carried)
+    )
 
 
 #: The newest remember() per key. A downscale that finishes after a newer
@@ -658,13 +672,19 @@ _latest: "dict[str, object]" = {}
 
 
 def _keep_when_fitted(
-    key: str, token: object, done, context: str, ident: "Optional[tuple]" = None, total: int = 0
+    key: str,
+    token: object,
+    done,
+    context: str,
+    ident: "Optional[tuple]" = None,
+    total: int = 0,
+    datasets: Tuple[str, ...] = (),
 ) -> None:
     if done.cancelled() or done.exception() is not None:
         if _latest.get(key) is token:
             _latest.pop(key, None)
         return
-    _keep(key, token, done.result(), context, ident, total)
+    _keep(key, token, done.result(), context, ident, total, datasets)
 
 
 def _keep(
@@ -674,13 +694,16 @@ def _keep(
     context: str,
     ident: "Optional[tuple]" = None,
     total: int = 0,
+    datasets: Tuple[str, ...] = (),
 ) -> None:
     if _latest.get(key) is not token:
         return
     _latest.pop(key, None)
     if not kept:
         return
-    _remembered_images[key] = _Remembered(images=kept, context=context, total=total)
+    _remembered_images[key] = _Remembered(
+        images=kept, context=context, total=total, datasets=tuple(datasets)
+    )
     _remembered_images.move_to_end(key)
     _evict()
     _persist(ident, kept, context, total)
@@ -1178,6 +1201,9 @@ class Followup:
     #: Pictures the remembered turn carried; `images` may be its first few
     #: (the budget). The vision engine counts its notes against this.
     total: int = 0
+    #: Dataset upload ids the remembered picture turn carried (option B);
+    #: main.py hands their tables to the vision engine with the picture.
+    datasets: List[str] = field(default_factory=list)
 
     @property
     def about_the_picture(self) -> bool:
@@ -1213,7 +1239,12 @@ def followup(
         _note_durable_turn(_durable_identity(conversation_id, user_id), 1)
     if not _points_at_the_picture(text, entry.context, just_shown=just_shown):
         return Followup()
-    return Followup(images=images, unavailable=not images, total=max(entry.total, len(images)))
+    return Followup(
+        images=images,
+        unavailable=not images,
+        total=max(entry.total, len(images)),
+        datasets=list(entry.datasets) if images else [],
+    )
 
 
 def is_about_the_image(

@@ -968,12 +968,26 @@ def load_document_cache(
     try:
         with open(path, encoding="utf-8") as fh:
             doc = _Doc.from_json(json.load(fh))
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, AttributeError):
+        # TypeError / AttributeError: a cache that is not the prewarm's shape
+        # (a JSON list, a non-numeric "total"); the caller then extracts from
+        # the original instead of failing the turn (security P1, 2026-12-02).
         return None
+    # Page renders are data: URLs the prewarm wrote, and nothing else. A
+    # DATASET upload copies its file to extracted/<its own name>, so one named
+    # document.json is read here as a cache, and its "images" became
+    # image_url parts: an http:// entry was a URL handed to the model server
+    # to fetch (security review, 2026-12-02). Anything else is dropped.
+    doc.images = [
+        u for u in (doc.images or []) if isinstance(u, str) and u.startswith("data:image/")
+    ]
     if name and not doc.name:
         doc.name = name
     if doc.total:
-        wanted = page_images_wanted(doc.raw_pages, doc.total, effort, question)
+        try:
+            wanted = page_images_wanted(doc.raw_pages, doc.total, effort, question)
+        except (TypeError, ValueError, AttributeError):
+            return None  # raw_pages that are not the prewarm's strings
         if wanted > len(doc.images):
             return None
         doc.images = list(doc.images[:wanted])
@@ -1038,6 +1052,8 @@ async def run_pdf_engine_multi(
     effort: str = "think",
     extra_images: Optional[Sequence[str]] = None,
     web_search: bool = False,
+    data_block: str = "",
+    data_meta: Optional[list] = None,
 ) -> str:
     """Up to MAX_DOCS uploaded documents, answered as ONE question.
 
@@ -1050,6 +1066,13 @@ async def run_pdf_engine_multi(
     `web_search` says whether this turn may reach the web at all (main.py's
     `search_allowed`: the pill is not off, the mode allows it, the rate limit
     is not hit). False — the default — means no outbound call of any kind.
+
+    `data_block` is a spreadsheet sent WITH the documents (option B,
+    2026-12-02): the fenced tables engines/dataset_tables.py built from the
+    stored profile, or the app's one sentence when that is switched off. It
+    is its own part of the prompt, after the excerpt, and it is not a
+    document: never saved, searched or shown as pages. `data_meta` is the
+    meta `datasets` entries, which keep a chat holding it private on share.
     """
     docs = list(docs)
     failures: List[str] = []
@@ -1175,6 +1198,8 @@ async def run_pdf_engine_multi(
             {"type": "text",
              "text": f"\n\nDocument text (most relevant sections):\n{excerpt}"}
         )
+    if data_block:
+        content.append({"type": "text", "text": "\n\n" + data_block})
     web_sources: List[dict] = []
     product = named_product_to_look_up(instruction, history, merged) if advising else None
     if product:
@@ -1194,6 +1219,8 @@ async def run_pdf_engine_multi(
         from .vision import fit_for_model
 
         reserved = sum(_context.estimate_image_tokens({"image_url": {"url": u}}) for u in images)
+        if data_block:
+            reserved += _context.estimate_tokens(data_block)
         fitted = await fit_for_model(
             extra_images, reserved_tokens=reserved + _context.estimate_tokens(excerpt)
         )
@@ -1277,6 +1304,8 @@ async def run_pdf_engine_multi(
         await emit("token", {"text": tail})
     answer = "".join(parts)
     meta: dict = {"route": "vision", "document": doc_meta}
+    if data_block and data_meta:
+        meta["datasets"] = list(data_meta)
     if web_sources:
         cited = {int(n) for n in re.findall(r"\[(\d{1,3})\]", answer)}
         meta["sources"] = [dict(src, cited=src["n"] in cited) for src in web_sources]

@@ -992,7 +992,15 @@ async def run_dataset_engine(
     effort: str = "medium",
 ) -> str:
     """Stream an answer grounded in the stored profiles for this conversation."""
-    uploads = await db.run_in_thread(db.get_uploads, conversation_id)
+    # Documents and videos share the uploads table but answer through their
+    # own engines (the rule main.py's dataset_ready applies). Read as
+    # datasets, a chat holding both told the model "x.pdf: no profile could
+    # be produced" on every dataset turn (option B, 2026-12-02).
+    uploads = [
+        u
+        for u in await db.run_in_thread(db.get_uploads, conversation_id)
+        if (u.get("notes") or "") not in ("document", "video")
+    ]
     if not uploads:
         note = "There are no uploaded datasets in this conversation yet."
         await emit("token", {"text": note})

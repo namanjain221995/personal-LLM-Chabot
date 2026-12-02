@@ -179,8 +179,8 @@ export interface ComposerHandle {
    *
    * This is deliberately the WHOLE entry point, not a "validate these for me"
    * helper: it runs the same type and extension checks, the same size caps,
-   * the same MAX_IMAGES ceiling, the same PDF/dataset exclusivity and the same
-   * toasts as the "+" menu, because it IS the code the "+" menu runs. A second
+   * the same MAX_IMAGES ceiling, the same one-dataset-per-message rule and the
+   * same toasts as the "+" menu, because it IS the code the "+" menu runs. A second
    * upload route may not come with a second rulebook — that is how the two
    * paths drift until one of them accepts a file the other refuses.
    *
@@ -388,7 +388,10 @@ interface ComposerProps {
   onPrefsChange: (next: ChatPrefs) => void;
   onSend: (
     text: string,
-    /** Up to MAX_IMAGES images, or exactly one PDF/dataset (2026-08-05). */
+    /**
+     * Up to MAX_IMAGES images and MAX_DOCS documents/videos, plus at most one
+     * dataset, all together (option B, 2026-12-02).
+     */
     attachments: Attachment[],
     /** A slash command's decision for this send (2026-09-03). */
     options?: SendOptions,
@@ -845,18 +848,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
       void startUpload(att, conversationId, resume);
     }
 
-    /** Documents stack to MAX_DOCS and displace images/datasets (2026-09-02). */
+    /**
+     * Documents, videos and a dataset stack to MAX_DOCS together, next to
+     * images (option B, 2026-12-02: a dataset no longer displaces anything,
+     * and nothing displaces it). A message still carries at most ONE dataset:
+     * a new one replaces the old dataset only, never a document or an image.
+     */
     function appendDocument(att: Attachment) {
       const streamed = (list: Attachment[]) =>
-        list.filter((a) => a.kind === 'pdf' || a.kind === 'video').length;
-      const accepted = acceptedRef.current.filter((a) => a.kind !== 'dataset');
+        list.filter((a) => a.kind === 'pdf' || a.kind === 'video' || a.kind === 'dataset')
+          .length;
+      const replacesDataset = (list: Attachment[]) =>
+        att.kind === 'dataset' ? list.filter((a) => a.kind !== 'dataset') : list;
+      const accepted = replacesDataset(acceptedRef.current);
       if (streamed(accepted) >= MAX_DOCS) {
         toast(CEILING_FILES, 'error');
         return;
       }
       acceptedRef.current = inPickOrder(accepted, att);
       setAttachments((prev) => {
-        const kept = prev.filter((a) => a.kind !== 'dataset');
+        const kept = replacesDataset(prev);
         if (streamed(kept) >= MAX_DOCS) return prev; // raced past the cap
         return inPickOrder(kept, att);
       });
@@ -942,10 +953,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
       }
       if (isDataset) {
         // Never read a dataset into memory, whatever its size: keep the File
-        // handle and stream it to /api/upload when the message is sent. A
-        // dataset (like a PDF) stands alone — it replaces whatever was
-        // attached.
-        const dataset: Attachment = {
+        // handle and stream it to /api/upload when the message is sent. Since
+        // option B (2026-12-02) a dataset sits next to documents and images
+        // (the server reads it as tables for that message); a second dataset
+        // replaces the first one only.
+        appendDocument({
           clientId: newClientId(),
           attachment_id: newAttachmentId(),
           name: file.name,
@@ -954,9 +966,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
           dataUrl: '',
           base64: '',
           file,
-        };
-        acceptedRef.current = [dataset];
-        setAttachments([dataset]);
+          pickOrder,
+        });
         return;
       }
       if (isPdf && file.size > INLINE_DOC_BYTES) {
@@ -1012,9 +1023,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
           // Documents stack to MAX_DOCS, images to MAX_IMAGES, and since
           // 2026-09-02 the two COEXIST — the document engine takes attached
           // images as extra context ("compare the chart to the report").
-          // Only a dataset still stands alone, so adding either kind
-          // displaces a dataset and nothing else.
-          const kept = prev.filter((a) => a.kind !== 'dataset');
+          // Since option B (2026-12-02) a dataset coexists with both too, so
+          // adding either kind displaces nothing.
+          const kept = prev;
           const same = kept.filter((a) => a.kind === att.kind);
           const cap = att.kind === 'pdf' ? MAX_DOCS : MAX_IMAGES;
           if (same.length >= cap) return prev; // raced past the cap
@@ -1420,8 +1431,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
                 tabIndex={-1}
                 onChange={(e) => {
                   // Multi-select (2026-08-05): each file goes through the
-                  // same rules — images stack to MAX_IMAGES, a PDF/dataset
-                  // stands alone, oversized files toast individually. Those
+                  // same rules — images stack to MAX_IMAGES, documents to
+                  // MAX_DOCS, one dataset per message, oversized files toast
+                  // individually. Those
                   // rules live in `acceptFiles` (NEW-10) so that a
                   // drag-and-drop runs exactly this code and not a copy of it.
                   acceptFiles(Array.from(e.target.files ?? []));

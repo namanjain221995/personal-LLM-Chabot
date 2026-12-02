@@ -269,7 +269,9 @@ export function attachmentsForResend(message: ResendableMessage): AttachmentsLoo
       // chat body — it streams to /api/upload and the orchestrator finds it
       // again through conversation_id — so the profile that answers the
       // question is already server-side and outlives this tab entirely. An
-      // unrecognised kind is left alone rather than guessed at.
+      // unrecognised kind is left alone rather than guessed at. (A MIXED
+      // turn's dataset is named by reference too, as `dataset_uploads` —
+      // resendOptionsFor does that, never `pdf_uploads`.)
       continue;
     }
     const i = docIndex;
@@ -357,6 +359,14 @@ export function resendOptionsFor(message: ResendableMessage): {
   pdfUploads: DocumentRef[] | null;
   videoUploads: DocumentRef[] | null;
   dataset: boolean;
+  /**
+   * Option B (2026-12-02): the dataset upload(s) of a MIXED turn — a dataset
+   * next to a document or a photo — re-sent by reference as
+   * `dataset_uploads`, exactly as `send()` named them. null for every other
+   * turn: a dataset-only turn finds its data through the conversation and
+   * its resend body keeps the key set it always had.
+   */
+  datasetUploads: DocumentRef[] | null;
   missing: boolean;
   /** The files this resend cannot carry, by name — see AttachmentsLookup. */
   missingNames: string[];
@@ -371,6 +381,27 @@ export function resendOptionsFor(message: ResendableMessage): {
   // contract), so any further id-less document is named as missing rather
   // than dropped silently.
   const crowdedOut = inline.slice(1).map((a) => a.name);
+  // Option B: a mixed turn read its dataset as tables next to the document or
+  // photo, so a resend without it would quietly answer something else. A
+  // mixed dataset entry with no id (its upload never landed) is therefore
+  // missing (D4); a dataset-only turn never is, as before.
+  const entries = message.meta?.attachments ?? [];
+  const datasetEntries = entries.filter((a) => a.kind === 'dataset');
+  const mixed =
+    datasetEntries.length > 0 &&
+    (entries.some((a) => a.kind === 'pdf') ||
+      inlineImages.length > 0 ||
+      imageRefs.length > 0 ||
+      storedImagesOf(message).length > 0 ||
+      Boolean(message.imageDataUrls?.length || message.imageDataUrl));
+  const datasetUploads: DocumentRef[] = [];
+  const datasetMissing: string[] = [];
+  if (mixed) {
+    for (const entry of datasetEntries) {
+      if (entry.id) datasetUploads.push({ upload_id: entry.id, name: entry.name ?? '' });
+      else datasetMissing.push(entry.name || 'a spreadsheet');
+    }
+  }
   return {
     images: inlineImages.map((a) => a.base64),
     imageIds:
@@ -386,8 +417,9 @@ export function resendOptionsFor(message: ResendableMessage): {
     // 2026-09-03, one kind over.
     videoUploads: videoUploads.length ? videoUploads : null,
     dataset: isDatasetTurn(message),
-    missing: missing || crowdedOut.length > 0,
-    missingNames: [...missingNames, ...crowdedOut],
+    datasetUploads: datasetUploads.length ? datasetUploads : null,
+    missing: missing || crowdedOut.length > 0 || datasetMissing.length > 0,
+    missingNames: [...missingNames, ...crowdedOut, ...datasetMissing],
   };
 }
 

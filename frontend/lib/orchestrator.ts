@@ -60,8 +60,18 @@ export interface ChatRequestBody {
    * The one thing that translation cannot recover on its own is whether a
    * TEXTLESS turn was an empty send (which must stay a 400) or a dataset send
    * (which must get a prompt), so that single bit is stated here.
+   *
+   * A MIXED turn (option B, 2026-12-02) names its dataset upload as well,
+   * through `dataset_uploads` below; this flag stays proxy-only either way.
    */
   dataset?: boolean;
+  /**
+   * Option B (2026-12-02): the dataset upload of a turn that ALSO carries a
+   * document or an image, so the orchestrator can read that dataset's stored
+   * profile as tables next to them. Sent only on such mixed turns; forwarded
+   * only in a validated shape (see forwardableDatasetUploads).
+   */
+  dataset_uploads?: { upload_id: string; name: string }[];
   /**
    * NEW-14: what the turn being sent RIGHT NOW says, folded exactly as it is
    * in `messages` — `''` when it carried only attachments.
@@ -134,6 +144,8 @@ export interface OrchestratorChatRequest {
   pdf_filename?: string;
   pdf_uploads?: { upload_id: string; name: string }[];
   video_uploads?: { upload_id: string; name: string }[];
+  /** Option B: a mixed turn's dataset upload — see ChatRequestBody. */
+  dataset_uploads?: { upload_id: string; name: string }[];
   web_search?: string;
   deep_research?: boolean;
   sf_live?: boolean;
@@ -199,6 +211,42 @@ export function forwardableAttachmentIds(value: unknown): string[] | null {
   return value.every((id) => typeof id === 'string' && ATTACHMENT_ID_RE.test(id))
     ? (value as string[])
     : null;
+}
+
+/** An uploads row id as the orchestrator issues them: 32 lowercase hex. */
+const UPLOAD_ID_RE = /^[0-9a-f]{32}$/;
+
+/** The orchestrator reads at most this many dataset refs per message. */
+export const MAX_DATASET_REFS = 3;
+
+/** Longest dataset name forwarded; the server names files from its own row. */
+const DATASET_NAME_CHARS = 255;
+
+/**
+ * `dataset_uploads` as it may be forwarded (option B, 2026-12-02): at most
+ * MAX_DATASET_REFS entries of exactly `{upload_id, name}`, each id 32
+ * lowercase hex, each name a string clipped to 255 characters (a missing one
+ * becomes ''). Malformed entries are dropped one by one — unlike image ids,
+ * nothing pairs with these by position — and null when none is left, so the
+ * key is then omitted.
+ */
+export function forwardableDatasetUploads(
+  value: unknown,
+): { upload_id: string; name: string }[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const kept: { upload_id: string; name: string }[] = [];
+  for (const entry of value) {
+    if (kept.length >= MAX_DATASET_REFS) break;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const { upload_id, name } = entry as { upload_id?: unknown; name?: unknown };
+    if (typeof upload_id !== 'string' || !UPLOAD_ID_RE.test(upload_id)) continue;
+    if (name !== undefined && name !== null && typeof name !== 'string') continue;
+    kept.push({
+      upload_id,
+      name: typeof name === 'string' ? name.slice(0, DATASET_NAME_CHARS) : '',
+    });
+  }
+  return kept.length ? kept : null;
 }
 
 /**
@@ -312,9 +360,12 @@ export function toOrchestratorChatRequest(
   const pdf = body.pdf ?? null;
   const pdfUploads = body.pdf_uploads?.length ? body.pdf_uploads : null;
   const videoUploads = body.video_uploads?.length ? body.video_uploads : null;
-  // Ordering is unchanged and deliberate: the kinds are mutually exclusive at
-  // the composer, and where they are not, the payload that actually travels
-  // inside this request outranks the one that only left a reference behind.
+  const datasetUploads = forwardableDatasetUploads(body.dataset_uploads);
+  // Ordering is unchanged and deliberate: where several kinds travel together
+  // (images with documents since 2026-09-02, a dataset with either since
+  // option B, 2026-12-02), the payload that actually travels inside this
+  // request outranks the one that only left a reference behind. A mixed
+  // turn's dataset never picks the prompt: its document or image does.
   const message =
     text ||
     // A photo sent by reference is still a photo: a wordless resend from
@@ -357,6 +408,9 @@ export function toOrchestratorChatRequest(
       : {}),
     ...(pdfUploads ? { pdf_uploads: pdfUploads } : {}),
     ...(videoUploads ? { video_uploads: videoUploads } : {}),
+    // Option B: only a mixed turn sends it, so every other request keeps its
+    // exact key set. `dataset` itself stays here in the proxy.
+    ...(datasetUploads ? { dataset_uploads: datasetUploads } : {}),
     ...(body.mode !== undefined ? { mode: body.mode } : {}),
     ...(body.sf_live !== undefined ? { sf_live: body.sf_live } : {}),
     ...(body.model !== undefined ? { model: body.model } : {}),
