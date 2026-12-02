@@ -20,6 +20,7 @@ from it through the dataset engine exactly as before.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
@@ -45,9 +46,16 @@ _MAX_NAMED = 20
 #: top_values shown per column.
 _MAX_TOP = 5
 
-# C0 controls except tab and newline, DEL, bidi embeddings/overrides and
-# isolates, zero-width characters and marks, and the BOM.
-_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩﻿]")
+# C0 controls except tab and newline, DEL, the C1 controls (NEL U+0085
+# among them), the line and paragraph separators (json.dumps leaves U+2028
+# and U+2029 raw, and str.splitlines breaks on them and on NEL: a cell could
+# start what reads as a new line, security L1 / QA finding 7), bidi
+# embeddings/overrides and isolates, zero-width characters and marks, and
+# the BOM. Written as escapes so the class is readable.
+_UNSAFE = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029"
+    "\u202a-\u202e\u2066-\u2069\ufeff]"
+)
 _NUMERIC = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
 
@@ -97,8 +105,15 @@ def _number(value: Any) -> str:
     return json.dumps(clip(text), ensure_ascii=False)
 
 
-def _count(value: Any) -> Optional[str]:
+def _finite(value: Any) -> bool:
+    """A real count or figure: a number, not a bool, NaN or infinity."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return isinstance(value, int) or math.isfinite(value)
+
+
+def _count(value: Any) -> Optional[str]:
+    if not _finite(value):
         return None
     return f"{int(value):,}"
 
@@ -106,7 +121,15 @@ def _count(value: Any) -> Optional[str]:
 def _kind(dtype: Any) -> Optional[str]:
     if not isinstance(dtype, str) or not dtype.strip():
         return None
-    upper = dtype.upper()
+    upper = dtype.upper().strip()
+    # Nested and list types first: "STRUCT(n BIGINT)", "BIGINT[]" and
+    # "MAP(VARCHAR, INTEGER)" hold INT but are not numbers (QA finding 3).
+    if upper.endswith("]"):
+        return "list"
+    if upper.startswith(("STRUCT", "MAP", "UNION", "LIST")):
+        return "nested"
+    if upper.startswith("INTERVAL"):
+        return "interval"
     if "TIMESTAMP" in upper:
         return "date-time"
     if upper.startswith("DATE"):
@@ -133,6 +156,21 @@ def _profile_entries(profile: Any) -> Optional[list]:
     return profile if isinstance(profile, list) else [profile]
 
 
+def _well_formed(table: dict) -> bool:
+    """A stored table the upload profiler could have written: a row count
+    that is absent or a real number, and column names that are plain
+    values. Anything else is a corrupt profile, NAMED as unreadable in the
+    app's words rather than drawn (QA finding 4)."""
+    rows = table.get("rows")
+    if rows is not None and not _finite(rows):
+        return False
+    for col in _columns(table):
+        name = col.get("name")
+        if not (name is None or isinstance(name, (str, int, float)) and not isinstance(name, bool)):
+            return False
+    return True
+
+
 def _tables_of(row: dict) -> tuple[list, str]:
     """→ ([(title, table profile or None when unreadable)], the unit word).
 
@@ -153,19 +191,21 @@ def _tables_of(row: dict) -> tuple[list, str]:
             tables.append((safe_name(filename), None))
             continue
         own = entry.get("file") or filename
-        if entry.get("error") or entry.get("kind") == "skipped":
+        # "other" is a non-table member of an archive (a .png in a zip):
+        # named, never drawn as a table of no rows (QA finding 6).
+        if entry.get("error") or entry.get("kind") in ("skipped", "other"):
             tables.append((safe_name(own), None))
             continue
         sheets = entry.get("sheets")
         if isinstance(sheets, list) and sheets:
             books += 1
             for sheet in sheets:
-                ok = isinstance(sheet, dict) and not sheet.get("error")
+                ok = isinstance(sheet, dict) and not sheet.get("error") and _well_formed(sheet)
                 name = sheet.get("name") if isinstance(sheet, dict) else None
                 title = f"{safe_name(own)} — {safe_name(name or 'sheet')}"
                 tables.append((title, sheet if ok else None))
             continue
-        tables.append((safe_name(own), entry))
+        tables.append((safe_name(own), entry if _well_formed(entry) else None))
     unit = "sheet" if books == 1 and len(entries) == 1 else ("file" if len(entries) > 1 else "table")
     return tables, unit
 
@@ -234,11 +274,17 @@ def _table_head(title: str, table: dict, budget: _Budget, stats_left: List[int])
     total = table.get("columns_total") if isinstance(table.get("columns_total"), int) else len(cols)
     total = max(total, len(cols))
     rows = table.get("rows")
-    counted = isinstance(rows, (int, float)) and not isinstance(rows, bool)
+    counted = _finite(rows)
     line = f"TABLE {json.dumps(title, ensure_ascii=False)}: "
-    line += _plural(int(rows), "row") if counted else "rows not counted"
+    if counted and int(rows) == 0 and table.get("rows_not_read"):
+        # 0 rows read AND the profiler stopped reading: the file's rows could
+        # not be read (an encoding the reader does not take), which is not
+        # an empty file (QA finding 8).
+        line += "rows could not be read"
+    else:
+        line += _plural(int(rows), "row") if counted else "rows not counted"
     line += f" × {_plural(total, 'column')}"
-    if table.get("rows_not_read"):
+    if table.get("rows_not_read") and not (counted and int(rows) == 0):
         line += ", more rows not read at upload"
     listed = cols[: max(0, settings.mixed_dataset_list_columns)]
     if table.get("columns_truncated") or len(listed) < total:
@@ -289,7 +335,8 @@ def _table_rows(table: dict, room: int) -> tuple[list, int, bool]:
     shown = names[: max(0, settings.mixed_dataset_row_columns)]
     if not shown:
         return [], 0, False
-    total = table.get("rows") if isinstance(table.get("rows"), int) else len(source)
+    rows = table.get("rows")
+    total = rows if isinstance(rows, int) and not isinstance(rows, bool) else len(source)
     header = _defanged(json.dumps([safe_name(n) for n in shown], ensure_ascii=False, separators=(",", ":")))
     body: List[str] = []
     used = len(header) + 1
@@ -298,7 +345,7 @@ def _table_rows(table: dict, room: int) -> tuple[list, int, bool]:
     for row in source:
         if not isinstance(row, dict):
             continue
-        line = _defanged(json.dumps([_cell(row.get(n)) for n in shown], ensure_ascii=False, separators=(",", ":"), default=str))
+        line = _defanged(json.dumps([_cell(row.get(_key(n))) for n in shown], ensure_ascii=False, separators=(",", ":"), default=str))
         if used + title_room + len(line) + 1 > room:
             break
         body.append(line)
@@ -314,6 +361,12 @@ def _table_rows(table: dict, room: int) -> tuple[list, int, bool]:
     return lines, used, cut
 
 
+def _key(name: Any) -> Any:
+    """A column name as a row key: a stored name that is not a plain value
+    (a list, say) is looked up as its text, never raised on (QA finding 4)."""
+    return name if name is None or isinstance(name, (str, int, float, bool)) else str(name)
+
+
 def _clamp(text: str, limit: int) -> tuple[str, bool]:
     """Last line of defence for the cap: cut at a line boundary."""
     if len(text) <= limit:
@@ -325,7 +378,6 @@ def _clamp(text: str, limit: int) -> tuple[str, bool]:
 def _render_one(index: int, count: int, row: dict, share: int) -> tuple[str, bool]:
     budget = _Budget(share)
     tables, unit = _tables_of(row)
-    readable = [t for t in tables if t[1] is not None]
     header = f"SPREADSHEET {index} of {count}: {quoted_name(row.get('filename') or 'spreadsheet')} ({_plural(len(tables), unit)})"
     header = _defanged(header)
     lines: List[str] = []
@@ -423,7 +475,9 @@ def _notes_text(notes: Sequence[str]) -> str:
     kept: List[str] = []
     used = len("App notes:")
     for note in notes:
-        line = clean(note).replace("\n", " ").strip()
+        # Notes are the app's words OUTSIDE the fence, and some quote a file
+        # name: the fence markers are defanged here too (security L2).
+        line = _defanged(clean(note).replace("\n", " ").strip())
         if not line:
             continue
         line = line[:300]
@@ -432,6 +486,18 @@ def _notes_text(notes: Sequence[str]) -> str:
         kept.append(line)
         used += len(line) + 1
     return "App notes:\n" + "\n".join(kept) if kept else ""
+
+
+def unreadable_tables(rows: Sequence[dict], notes: Sequence[str] = ()) -> DatasetTables:
+    """The block when rendering failed after all (main.py's last line of
+    defence): the resolver's notes and one note per spreadsheet, in the
+    app's words, with no data and no fence."""
+    extra = [
+        f"The spreadsheet {quoted_name(r.get('filename') or 'spreadsheet')} could not be read as a table."
+        for r in rows or ()
+        if isinstance(r, dict)
+    ]
+    return DatasetTables(text=_notes_text([*notes, *extra]), meta=[], cut=False)
 
 
 def render_dataset_tables(rows: Sequence[dict], notes: Sequence[str] = ()) -> DatasetTables:

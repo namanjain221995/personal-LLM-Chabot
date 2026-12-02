@@ -3129,8 +3129,40 @@ def _mixed_dataset_turns_on() -> bool:
     return bool(settings.mixed_dataset_turns_enabled and settings.dataset_uploads_enabled)
 
 
+def _unique_dataset_ids(refs: Optional[Sequence]) -> list:
+    """The upload ids of `refs` in order, each once ('' for a ref with no
+    usable id). Duplicates go BEFORE the per-message cut, so [A, A, A, B]
+    reads A and B (QA finding 9)."""
+    ids: list = []
+    seen: set = set()
+    for ref in refs or ():
+        upload_id = str(ref.get("upload_id", "") or "") if isinstance(ref, dict) else ""
+        if upload_id in seen:
+            continue
+        seen.add(upload_id)
+        ids.append(upload_id)
+    return ids
+
+
+def _carried_dataset_ids(request: "ChatRequest") -> list:
+    """The dataset ids a mixed picture turn hands image memory, so a later
+    question about the picture sees the same spreadsheet (QA finding 1).
+    Only well-formed ids, at most `_MAX_DATASET_REFS`, and none at all while
+    option B is off: then the follow-up is exactly what it was before."""
+    if not request.dataset_uploads or not _mixed_dataset_turns_on():
+        return []
+    ids = [
+        i for i in _unique_dataset_ids(request.dataset_uploads)
+        if _re.fullmatch(r"[0-9a-f]{32}", i)
+    ]
+    return ids[:_MAX_DATASET_REFS]
+
+
 async def _resolve_dataset_refs(
-    request: "ChatRequest", conversation_id: Optional[str], rows: Sequence[dict]
+    request: "ChatRequest",
+    conversation_id: Optional[str],
+    rows: Sequence[dict],
+    refs: Optional[Sequence] = None,
 ) -> tuple[list, list]:
     """This message's datasets, sent beside its documents or images.
     → (ready upload rows, notes in the app's own words).
@@ -3139,33 +3171,29 @@ async def _resolve_dataset_refs(
     conversation names nothing. Only a ready dataset row with a stored
     profile is read; anything else is a note, never a turn error — the
     documents and images still answer. Names come from the row, never from
-    the client, and no name or cell is logged.
+    the client, and no name or cell is logged. `refs` overrides the
+    request's `dataset_uploads` (a picture follow-up's remembered ids).
     """
     from .engines.dataset_tables import quoted_name
 
     if not conversation_id or not _mixed_dataset_turns_on():
         return [], []
-    refs = list(request.dataset_uploads or [])
+    ids = _unique_dataset_ids(request.dataset_uploads if refs is None else refs)
     notes: list = []
-    if len(refs) > _MAX_DATASET_REFS:
-        more = len(refs) - _MAX_DATASET_REFS
+    if len(ids) > _MAX_DATASET_REFS:
+        more = len(ids) - _MAX_DATASET_REFS
         notes.append(
-            f"{more} more spreadsheet{'s were' if more != 1 else ' was'} not read: "
+            f"{more:,} more spreadsheet{'s were' if more != 1 else ' was'} not read: "
             f"one message reads at most {_MAX_DATASET_REFS}."
         )
-        refs = refs[:_MAX_DATASET_REFS]
+        ids = ids[:_MAX_DATASET_REFS]
     by_id = {str(r.get("id")): r for r in rows or () if isinstance(r, dict)}
     ready: list = []
-    seen: set = set()
-    for ref in refs:
-        upload_id = str(ref.get("upload_id", "")) if isinstance(ref, dict) else ""
+    for upload_id in ids:
         row = by_id.get(upload_id) if _re.fullmatch(r"[0-9a-f]{32}", upload_id) else None
         if row is None:
             notes.append("An attached spreadsheet could not be found.")
             continue
-        if upload_id in seen:
-            continue
-        seen.add(upload_id)
         name = quoted_name(row.get("filename") or "spreadsheet")
         status = str(row.get("status") or "")
         if status in ("uploading", "processing"):
@@ -3181,16 +3209,23 @@ async def _resolve_dataset_refs(
     return ready, notes
 
 
-def _mixed_dataset_off_line(request: "ChatRequest", rows: Sequence[dict]) -> str:
-    """What the engine is told when option B is switched off (contract 5)."""
+def _mixed_dataset_off_line(
+    request: "ChatRequest", rows: Sequence[dict], refs: Optional[Sequence] = None
+) -> str:
+    """What the engine is told when option B is switched off (contract 5).
+
+    The file names sit OUTSIDE the data fence, in the app's sentence, so a
+    name cannot carry the fence markers there (security L2, QA finding 2)."""
+    from .engines.dataset import _defanged
     from .engines.dataset_tables import quoted_name
 
     by_id = {str(r.get("id")): r for r in rows or () if isinstance(r, dict)}
     names = []
-    for ref in list(request.dataset_uploads or [])[:_MAX_DATASET_REFS]:
-        row = by_id.get(str(ref.get("upload_id", ""))) if isinstance(ref, dict) else None
+    ids = _unique_dataset_ids(request.dataset_uploads if refs is None else refs)
+    for upload_id in ids[:_MAX_DATASET_REFS]:
+        row = by_id.get(upload_id)
         if row is not None:
-            names.append(quoted_name(row.get("filename") or "spreadsheet"))
+            names.append(_defanged(quoted_name(row.get("filename") or "spreadsheet")))
     named = f" ({', '.join(names)})" if names else ""
     return (
         f"A spreadsheet{named} was attached too; it is saved for later questions "
@@ -3199,11 +3234,14 @@ def _mixed_dataset_off_line(request: "ChatRequest", rows: Sequence[dict]) -> str
 
 
 async def _mixed_dataset_block(
-    request: "ChatRequest", conversation_id: Optional[str]
+    request: "ChatRequest",
+    conversation_id: Optional[str],
+    refs: Optional[Sequence] = None,
 ) -> tuple[str, Optional[list]]:
     """The data block a mixed turn hands the document or vision engine.
     → (block text, meta `datasets` entries or None). Called only when the
-    request carries `dataset_uploads`."""
+    request carries `dataset_uploads`, or, with `refs`, for a follow-up
+    about a picture whose turn carried those datasets."""
     rows: list = []
     if conversation_id:
         try:
@@ -3214,11 +3252,21 @@ async def _mixed_dataset_block(
             )
             rows = []
     if not _mixed_dataset_turns_on():
-        return _mixed_dataset_off_line(request, rows), None
-    from .engines.dataset_tables import render_dataset_tables
+        return _mixed_dataset_off_line(request, rows, refs), None
+    from .engines.dataset_tables import render_dataset_tables, unreadable_tables
 
-    ready, notes = await _resolve_dataset_refs(request, conversation_id, rows)
-    tables = await asyncio.to_thread(render_dataset_tables, ready, notes)
+    ready, notes = await _resolve_dataset_refs(request, conversation_id, rows, refs)
+    try:
+        tables = await asyncio.to_thread(render_dataset_tables, ready, notes)
+    except Exception as exc:  # noqa: BLE001 — a bad stored profile is a note
+        # The renderer is written to take any profile (dataset_tables.py), so
+        # this is the last line of defence: the documents and pictures still
+        # answer, and the model is told in the app's words. Only the type is
+        # logged, never the profile or a name (security L3, QA finding 4).
+        logging.getLogger(__name__).warning(
+            "mixed turn: spreadsheet tables not rendered (%s)", type(exc).__name__
+        )
+        tables = unreadable_tables(ready, notes)
     return tables.text, (tables.meta or None)
 
 
@@ -7337,6 +7385,9 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     # the viewer is part of the key: image bytes never cross
                     # an account (engines/image_memory.py).
                     user_id=viewer,
+                    # Option B: the spreadsheet(s) sent with the picture
+                    # ride with it, for the follow-up below (QA finding 1).
+                    datasets=_carried_dataset_ids(request),
                 )
             elif image_followup_images:
                 # A second question about the image the person already sent.
@@ -7344,6 +7395,19 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                 # turn answers from the picture instead of denying it exists.
                 from .engines.vision import run_vision_engine
 
+                # PRECEDENCE (option B, QA finding 1): the picture route stays
+                # ahead of `dataset_ready`, as before. When the picture's own
+                # turn carried spreadsheet(s), the follow-up gets the picture
+                # AND those same tables, so "the total of that column" after
+                # a photo + spreadsheet message is not answered from the
+                # photo alone. A follow-up to a picture sent without one makes
+                # exactly its old call.
+                followup_data: dict = {}
+                if image_followup.datasets and _mixed_dataset_turns_on():
+                    data_block, data_meta = await _mixed_dataset_block(
+                        request, conv_key, refs=[{"upload_id": i} for i in image_followup.datasets]
+                    )
+                    followup_data = {"data_block": data_block, "data_meta": data_meta}
                 answer = await run_vision_engine(
                     text,
                     image_followup_images,
@@ -7354,6 +7418,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     # The memory keeps a turn's first pictures that fit its
                     # budget: the answer says how many of how many it saw.
                     total_pictures=image_followup.total,
+                    **followup_data,
                 )
             elif image_followup.unavailable:
                 # This turn IS about the picture, and the picture is not

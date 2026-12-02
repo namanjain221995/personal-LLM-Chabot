@@ -968,7 +968,10 @@ def load_document_cache(
     try:
         with open(path, encoding="utf-8") as fh:
             doc = _Doc.from_json(json.load(fh))
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, AttributeError):
+        # TypeError / AttributeError: a cache that is not the prewarm's shape
+        # (a JSON list, a non-numeric "total"); the caller then extracts from
+        # the original instead of failing the turn (security P1, 2026-12-02).
         return None
     # Page renders are data: URLs the prewarm wrote, and nothing else. A
     # DATASET upload copies its file to extracted/<its own name>, so one named
@@ -981,7 +984,10 @@ def load_document_cache(
     if name and not doc.name:
         doc.name = name
     if doc.total:
-        wanted = page_images_wanted(doc.raw_pages, doc.total, effort, question)
+        try:
+            wanted = page_images_wanted(doc.raw_pages, doc.total, effort, question)
+        except (TypeError, ValueError, AttributeError):
+            return None  # raw_pages that are not the prewarm's strings
         if wanted > len(doc.images):
             return None
         doc.images = list(doc.images[:wanted])

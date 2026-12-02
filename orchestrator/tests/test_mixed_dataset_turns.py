@@ -583,6 +583,43 @@ def test_a_mixed_turn_writes_no_saved_fact(mixed, alice, monkeypatch):
     assert seen == [True]
 
 
+def test_a_picture_followup_after_a_photo_and_sheet_gets_the_tables(mixed, alice):
+    """QA finding 1 (integration 2026-12-02). PRECEDENCE: the picture
+    follow-up route stays ahead of the dataset engine, as before; when the
+    picture's own turn carried a spreadsheet, the follow-up hands the vision
+    engine the picture AND those tables. A follow-up that is not about the
+    picture still goes to the dataset engine, and a photo sent alone keeps
+    its old follow-up call."""
+    from app.engines import image_memory
+
+    image_memory.clear()
+    conv = _conv(alice, "conv-photo-sheet-followup")
+    sheet = _sales(alice, conv)
+    _chat(alice, message="compare the receipt photo with my sales sheet", conversation_id=conv,
+          images=[_png()], dataset_uploads=[{"upload_id": sheet, "name": "sales.xlsx"}])
+    assert _ran(mixed) == ["vision"]
+    mixed.clear()
+    _chat(alice, message="what is the total of that column?", conversation_id=conv)
+    assert _ran(mixed) == ["vision"]
+    kwargs = mixed[0][1]
+    assert SHEET in kwargs["data_block"] and CELL in kwargs["data_block"]
+    assert kwargs["data_meta"][0]["filename"] == "sales.xlsx"
+    mixed.clear()
+    _chat(alice, message="how many rows does the sheet have?", conversation_id=conv)
+    assert _ran(mixed) == ["dataset"]
+
+    image_memory.clear()
+    plain = _conv(alice, "conv-photo-only-followup")
+    _sales(alice, plain)  # an older dataset in the chat, not sent with the photo
+    mixed.clear()
+    _chat(alice, message="what is in this picture", conversation_id=plain, images=[_png()])
+    mixed.clear()
+    _chat(alice, message="what is the total of that column?", conversation_id=plain)
+    assert _ran(mixed) == ["vision"]
+    assert "data_block" not in mixed[0][1]
+    image_memory.clear()
+
+
 # ------------------------------------------- the dataset engine's own rows --
 
 
