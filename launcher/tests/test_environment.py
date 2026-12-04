@@ -442,7 +442,8 @@ class GeneratedEnvironmentTests(EnvironmentCase):
             skip_ocr=True,
         )
         self.assertEqual(values["OPENAI_BASE_URL"], "http://vllm:30000/v1")
-        self.assertEqual(values["ROUTER_BASE_URL"], "http://vllm-router:30002/v1")
+        # The router is shared (2026-12-04): its URL is the main model's.
+        self.assertEqual(values["ROUTER_BASE_URL"], "http://vllm:30000/v1")
         self.assertEqual(values["EMBED_BASE_URL"], "http://vllm-embed:30003/v1")
         self.assertEqual(values["RERANK_BACKEND"], "remote")
         self.assertEqual(values["RERANK_BASE_URL"], "http://vllm-reranker:30005")
@@ -682,8 +683,8 @@ class ClusterEnvironmentTests(EnvironmentCase):
         self.assertEqual(values["OPENAI_BASE_URL"], "http://vllm:8000/v1")
         self.assertEqual(values["VISION_BASE_URL"], "http://vllm:8000/v1")
         self.assertEqual(values["VLLM_PORT"], "8000")
-        # The separate router is unchanged; only the main endpoint moves to the host.
-        self.assertEqual(values["ROUTER_BASE_URL"], "http://vllm-router:30002/v1")
+        # The router is shared (2026-12-04), so it moves to the host with the main endpoint.
+        self.assertEqual(values["ROUTER_BASE_URL"], "http://vllm:8000/v1")
         self.assertEqual(values["EMBED_BASE_URL"], "http://vllm-embed:30003/v1")
         self.assertEqual(values["RERANK_BASE_URL"], "http://vllm-reranker:30005")
         self.assertEqual(values["CLUSTER_HEAD_IP"], "192.168.100.1")
@@ -725,7 +726,10 @@ class ClusterEnvironmentTests(EnvironmentCase):
         v2: the router is an internal classifier; its health is a DEGRADED
         signal, never a serving path, so the key is TECHSARA_ROUTER_HEALTH_URL.
         """
-        profile = select_profile(nvidia(128, dgx=True), REPO_ROOT)
+        # dgx-spark shares its router since 2026-12-04; this is the same
+        # profile with a router engine of its own, which the launcher still
+        # supports.
+        profile = replace(select_profile(nvidia(128, dgx=True), REPO_ROOT), router_shared=False)
         # Not published: nothing to probe, and the controller must be told so
         # with an empty value rather than a URL that will never answer.
         self.assertEqual(self._generate(profile, dict(self.DUAL))["TECHSARA_ROUTER_HEALTH_URL"], "")

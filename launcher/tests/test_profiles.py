@@ -271,7 +271,9 @@ class NvidiaAndFallbackSelectionTests(unittest.TestCase):
     def test_dgx_spark_profile_takes_precedence_over_vram_tiers(self) -> None:
         selected = select_profile(nvidia(128, dgx=True), REPO_ROOT)
         self.assertEqual(selected.hardware_profile_id, "dgx-spark")
-        self.assertFalse(selected.router_shared)
+        # 2026-12-04 (owner): the separate Qwen3-VL-8B router engine is gone;
+        # the main model does its jobs.
+        self.assertTrue(selected.router_shared)
         self.assertEqual(selected.context_length, 262144)
         self.assertTrue(selected.features["vision"])
         self.assertTrue(selected.features["ocr"])

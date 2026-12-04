@@ -616,7 +616,8 @@ class ComposeOverlayValidationTests(unittest.TestCase):
         )
         env = rendered["services"]["engine-controller"]["environment"]
         self.assertEqual(env["HEAD_API_URL"], "http://192.168.9.54:8000")
-        self.assertEqual(env["ROUTER_HEALTH_URL"], "http://192.168.9.54:8002/health")
+        # No router engine of its own on dgx-spark since 2026-12-04: nothing to probe.
+        self.assertEqual(env["ROUTER_HEALTH_URL"], "")
 
     def test_candidate_b_swaps_only_the_main_engine_image_and_renders_the_gdn_flag(self) -> None:
         candidate = "vllm/vllm-openai@sha256:819ec9c063412e5730d1b0e82046ba540d1bf991f3c4f661a849aae8a0c52374"
@@ -663,7 +664,7 @@ class ComposeOverlayValidationTests(unittest.TestCase):
         # the exact value the running controller carries, so regenerating the
         # env recreates nothing.
         self.assertEqual(env["HEAD_API_URL"], "http://172.17.0.1:8000")
-        self.assertEqual(env["ROUTER_HEALTH_URL"], "http://127.0.0.1:8002/health")
+        self.assertEqual(env["ROUTER_HEALTH_URL"], "")
         self.assertEqual(env["HEAD_GPU_EXPORTER_URL"], "http://127.0.0.1:9835/metrics")
         self.assertEqual(env["WORKER_GPU_EXPORTER_URL"], "", "no management address given: not observable, not invented")
         self.assertNotIn("CLUSTER_SENTINEL_TOKEN", env, "the token comes from the controller.env layer only")
