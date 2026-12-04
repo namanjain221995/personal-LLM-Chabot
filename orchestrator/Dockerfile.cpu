@@ -62,7 +62,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# opentelemetry-api 1.46.0 (released 2026-12-04 17:20 UTC) changed
+# `_logs.get_logger`, and fastapi 0.165.1's own telemetry calls it the old way:
+# every request answered 500 ("get_logger() takes 1 positional argument but 3
+# ... were given") and the hosted end-to-end stack never became healthy. A
+# CONSTRAINT, not a requirement: it only binds if something pulls the package
+# in. Here and not in requirements.txt, so the box's cached dependency layer
+# in Dockerfile.cuda (production runs 1.41.1) is not rebuilt by this. Drop it
+# once fastapi and opentelemetry agree again.
+RUN printf 'opentelemetry-api<1.46\nopentelemetry-sdk<1.46\n' > /tmp/constraints.txt \
+    && pip install --no-cache-dir -r requirements.txt -c /tmp/constraints.txt
 
 COPY app ./app
 
