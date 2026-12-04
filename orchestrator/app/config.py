@@ -2379,6 +2379,21 @@ class Settings:
         self.public_api_max_audio_body_bytes: int = _int("PUBLIC_API_MAX_AUDIO_BODY_BYTES", 94_371_840)
         self.public_api_max_media_body_bytes: int = _int("PUBLIC_API_MAX_MEDIA_BODY_BYTES", 20_971_520)
         self.public_api_max_image_bytes: int = _int("PUBLIC_API_MAX_IMAGE_BYTES", 10_485_760)
+        # A SECOND ANSWER MODEL (2026-12-04, owner: "techsara4-35b" beside
+        # "techsara-35b"). An OpenAI-compatible engine a person or an API
+        # caller may choose per request; everything not chosen stays on the
+        # main model. Off unless ALT_MAIN_BASE_URL and ALT_MAIN_MODEL are both
+        # set. `llm.use_alt_main` is the one switch; see docs/ALT-MODEL.md.
+        self.alt_main_base_url: str = os.environ.get("ALT_MAIN_BASE_URL", "").strip().rstrip("/")
+        self.alt_main_model: str = os.environ.get("ALT_MAIN_MODEL", "").strip()
+        self.alt_main_api_key: str = os.environ.get("ALT_MAIN_API_KEY", "").strip() or "not-needed"
+        #: The name people and API callers see. Never the checkpoint's name.
+        self.alt_main_public_id: str = os.environ.get("ALT_MAIN_PUBLIC_ID", "").strip() or "techsara4-35b"
+        self.alt_main_label: str = os.environ.get("ALT_MAIN_LABEL", "").strip() or "TechSara 4"
+        self.main_label: str = os.environ.get("MAIN_MODEL_LABEL", "").strip() or "TechSara 3.6"
+        self.alt_main_context_tokens: int = _int("ALT_MAIN_CONTEXT_TOKENS", 262_144)
+        self.alt_main_max_output_tokens: int = _int("ALT_MAIN_MAX_OUTPUT_TOKENS", 32_768)
+        self.alt_main_max_concurrent: int = _int("ALT_MAIN_MAX_CONCURRENT", 4)
         # /v1 tool calling (2026-11-20, publicapi/tools.py). TOOLS_ENABLED off
         # refuses every `tools` request with a 400, as before the feature. The
         # three server tools each have their own switch; client function

@@ -21,6 +21,7 @@
 import { isArtifactId } from './artifacts';
 import { handleSessionEnd } from './auth';
 import { branchForAppend, branchOf, metaWithBranch } from './branching';
+import { chatModelRequestFields, getChatModels } from './chatModels';
 import type { ClarificationResponse } from './clarification';
 import { getHistoryStore, newId } from './history';
 import { foldTurnForModel } from './selectedContext';
@@ -1324,7 +1325,12 @@ export async function startStream(opts: StartStreamOptions): Promise<void> {
         mode: prefs.salesforce ? 'salesforce' : 'assistant',
         sf_live: prefs.salesforce && prefs.sfLive,
         model: prefs.model,
-        effort: prefs.effort,
+        // `effort`, plus `answer_model` + `reasoning_effort` on a model other
+        // than the server's default (docs/ALT-MODEL.md §3.2). Read from the
+        // same snapshot the composer renders, so the wire names the model the
+        // picker shows — the fallback list included, which sends `effort`
+        // alone, exactly as before the picker.
+        ...chatModelRequestFields(getChatModels(), prefs),
         agent: prefs.agent,
         web_search: prefs.webSearch,
         deep_research: prefs.deepResearch,

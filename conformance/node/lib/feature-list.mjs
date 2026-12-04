@@ -75,8 +75,14 @@ export const FEATURES = {
   'tool-calling': {
     status: 'planned',
     scopes: ['responses.write'],
-    contract: 'CONTRACT-3 §8.8, §10.2, §15',
-    what: 'tools / tool_choice on techsara-35b: a function call comes back as tool_calls (Chat) or a function_call item (Responses) and its result is answered',
+    contract: 'CONTRACT-3 §8.8, §8.9, §10.2, §15',
+    what: 'tools / tool_choice on techsara-35b (and the second answer model, where the deployment runs it): a function call comes back as tool_calls (Chat) or a function_call item (Responses) and its result is answered; capabilities.tools true on those two only',
+  },
+  'reasoning-effort': {
+    status: 'planned',
+    scopes: ['models.read'],
+    contract: 'CONTRACT-3 §8.9, §15',
+    what: 'reasoning_efforts on every model object: ["off"], the four levels on the second answer model where the deployment runs it, null on a model that is not a chat model',
   },
 };
 

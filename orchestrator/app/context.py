@@ -757,11 +757,23 @@ async def count_tokens(
         return estimate_messages(messages), _window_cache.get(base_url)
 
 
+def configured_window(base_url: str) -> int:
+    """The window configuration names for this endpoint, for when its engine
+    has not reported one: ALT_MAIN_CONTEXT_TOKENS for the second answer model
+    (2026-12-04, docs/ALT-MODEL.md §1), MAIN_MODEL_MAX_LEN for every other.
+    Without the first branch a second-model turn whose /tokenize failed was
+    sized against the main model's 1M window and refused by its 262K engine."""
+    alt = str(getattr(settings, "alt_main_base_url", "") or "")
+    if alt and str(base_url or "").rstrip("/") == alt:
+        return int(settings.alt_main_context_tokens)
+    return int(settings.model_max_context)
+
+
 def known_window(base_url: str) -> int:
     """The window `model_window` has cached for this endpoint, else the
     configured one. No request: for sizing that must not wait on the engine
     (engines/vision.py fits a turn's pictures before the call is built)."""
-    return int(_window_cache.get(base_url) or settings.model_max_context)
+    return int(_window_cache.get(base_url) or configured_window(base_url))
 
 
 async def model_window(base_url: str, model: str) -> int:
@@ -774,7 +786,7 @@ async def model_window(base_url: str, model: str) -> int:
         if cached:
             return cached
         _, window = await count_tokens(base_url, model, [{"role": "user", "content": "x"}])
-        resolved = window or settings.model_max_context
+        resolved = window or configured_window(base_url)
         _window_cache[base_url] = resolved
         return resolved
 

@@ -701,7 +701,9 @@ def test_the_model_list_shows_what_the_code_declares_and_the_database_narrowing(
         store.default_workspace()["id"], "a-model-nobody-declared", True
     )
     before = admin.get("/admin/api/developers/models").json()
-    assert [m["id"] for m in before["models"]] == list(registry.PUBLIC_MODEL_IDS)
+    # Every catalogued id: the six fixed ones and, since 2026-12-04, the
+    # second answer model's (listed `not_configured` until it is set up).
+    assert [m["id"] for m in before["models"]] == list(registry.public_model_ids())
     assert before["models"][0]["enabled"] is True
     assert before["can_manage"] is False
     assert "internal" not in json.dumps(before)
@@ -2615,6 +2617,7 @@ class FakePlan:
         self.image_count = 0
         self.response_format = None
         self.tools = None
+        self.reasoning_effort = None
         for name, value in overrides.items():
             setattr(self, name, value)
 
@@ -3000,8 +3003,11 @@ def test_with_the_real_catalogue_the_console_lists_all_six_and_a_million_output_
     body = response.json()
     by_id = {entry["id"]: entry for entry in body["models"]}
 
-    assert [entry["id"] for entry in body["models"]] == list(registry.PUBLIC_MODEL_IDS)
+    # The six fixed ids and, since 2026-12-04, the second answer model after
+    # the flagship — `not_configured` here, so never a /v1 model.
+    assert [entry["id"] for entry in body["models"]] == list(registry.public_model_ids())
     assert len(registry.PUBLIC_MODEL_IDS) == 6
+    assert by_id[registry.TECHSARA4_35B]["status"] == "not_configured"
     main = by_id["techsara-35b"]
     assert (main["context_window"], main["max_output_tokens"]) == (1_000_000, 1_000_000)
     assert main["default_max_output_tokens"] == 8192

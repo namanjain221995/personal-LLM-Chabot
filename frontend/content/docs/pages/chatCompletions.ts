@@ -4,6 +4,7 @@ import {
   MODEL_ID,
   EXAMPLE_STATUS,
   OCR_MODEL_ID,
+  SECOND_MODEL_ID,
   VISION_MODEL_ID,
 } from '../samples';
 import { NO_TIMEOUT_LIVE } from './longOutput';
@@ -12,6 +13,10 @@ import { NO_TIMEOUT_LIVE } from './longOutput';
 // shows its waits as `: queued` comments, a synchronous failure after the
 // early 200 is `choices: []` with an error, and a retry with the same key
 // replays the stream. Built in either state from NO_TIMEOUT_LIVE.
+//
+// 2026-12-04 (CONTRACT §8.2, §8.9): `reasoning_effort`, and the second answer
+// model on the deployments that run it. The accepted-fields table must list
+// exactly router.py's _CHAT_FIELDS (tests/docs-site.test.tsx).
 
 const INTRO = `
 ~~~http
@@ -66,7 +71,8 @@ const S_WHAT_IS_DIFFERENT_AND_WILL_BE_DIFFERENT = `
   everywhere on \`/v1\`: if this platform cannot honour a field, you get a
   \`400\` naming it. Porting a client usually means deleting a few fields.
 * **The model list is ours.** \`${MODEL_ID}\`, \`${VISION_MODEL_ID}\` and
-  \`${OCR_MODEL_ID}\` generate here; a model your key may not use is \`404\`,
+  \`${OCR_MODEL_ID}\` generate here — and \`${SECOND_MODEL_ID}\` on the
+  deployments that run it; a model your key may not use is \`404\`,
   never \`403\`. Embeddings, reranking and transcription have their own
   endpoints — see the [model reference](/docs/models).
 * **Images are \`data:\` URLs.** An \`image_url\` part must carry the image
@@ -76,7 +82,12 @@ const S_WHAT_IS_DIFFERENT_AND_WILL_BE_DIFFERENT = `
   streamed chunk that carries \`finish_reason\`, add a top-level
   \`max_output_tokens\`: the output ceiling applied after clamping.
   \`finish_reason\` is \`length\` when the answer reached it.
-* **Tools on \`${MODEL_ID}\` only.** Your own functions come back as
+* **Thinking is off unless you ask.** \`reasoning_effort\` takes a level only
+  on a model that lists it in \`reasoning_efforts\` — on the deployments that
+  run it, \`${SECOND_MODEL_ID}\`; everywhere else \`off\` alone. The thinking
+  text is never returned, and its tokens are in \`completion_tokens\`. See
+  [thinking levels](/docs/responses#thinking-levels).
+* **Tools on \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only.** Your own functions come back as
   \`tool_calls\` with \`finish_reason: "tool_calls"\`; \`web_search\`,
   \`web_fetch\` and \`deep_research\` are run by the server, which returns the
   answer. The legacy \`functions\` and \`function_call\` fields are refused.
@@ -195,7 +206,7 @@ const LATER_THE_FIELDS_THIS_ENDPOINT_ACCEPTS = `
 
 | Field | Notes |
 | --- | --- |
-| \`model\` | Required. \`${MODEL_ID}\`, \`${VISION_MODEL_ID}\` or \`${OCR_MODEL_ID}\`. |
+| \`model\` | Required. \`${MODEL_ID}\`, \`${VISION_MODEL_ID}\` or \`${OCR_MODEL_ID}\` — or \`${SECOND_MODEL_ID}\`, on the deployments that run it. |
 | \`messages\` | Required. \`{role, content}\` turns; \`role\` is \`system\`, \`user\` or \`assistant\` and \`content\` is a string — or, on a \`user\` turn, a list of \`text\` and \`image_url\` parts (see [images](/docs/images)). |
 | \`stream\` | Optional. See below. |
 | \`store\` | Optional, default \`true\`. \`false\` keeps nothing while the request runs: it is then cancelled when its client disconnects, and a restart of the service ends it. |
@@ -203,9 +214,10 @@ const LATER_THE_FIELDS_THIS_ENDPOINT_ACCEPTS = `
 | \`max_completion_tokens\` | Optional. The newer spelling of the same thing. Send one or the other; both at once is a \`400\`. |
 | \`temperature\` | Optional, \`0.0\`–\`2.0\`. |
 | \`stream_options\` | Optional, and only \`{"include_usage": true}\`. |
-| \`response_format\` | Optional. JSON mode, \`${MODEL_ID}\` only: \`{"type": "json_object"}\` or \`{"type": "json_schema", "json_schema": {…}}\`. \`{"type": "text"}\` is the default. See [JSON mode](#json-mode). |
-| \`chat_template_kwargs\` | Optional, and only \`{"enable_thinking": false}\` — which is how this API always runs. \`true\`, or any other key, is a \`400\`. |
-| \`tools\` | Optional. \`${MODEL_ID}\` only: \`{"type": "function", "function": {"name", "description", "parameters", "strict"}}\` for your own functions, and \`{"type": "web_search"}\`, \`{"type": "web_fetch"}\` or \`{"type": "deep_research"}\` for tools the server runs. Not together with \`response_format\`. See [tool calling](/docs/tools). |
+| \`response_format\` | Optional. JSON mode, \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only: \`{"type": "json_object"}\` or \`{"type": "json_schema", "json_schema": {…}}\`. \`{"type": "text"}\` is the default. See [JSON mode](#json-mode). |
+| \`reasoning_effort\` | Optional. The thinking level: \`off\` (the default; \`none\` is the same), \`low\`, \`high\` or \`xhigh\` — only a level the model lists in its \`reasoning_efforts\`. Any other is a \`400\` naming \`reasoning_effort\`, never a quiet downgrade; \`${MODEL_ID}\` takes \`off\` or \`none\` alone. The thinking is not returned; its tokens are in \`completion_tokens\`, and \`max_tokens\` bounds thinking and answer together. See [thinking levels](/docs/responses#thinking-levels). |
+| \`chat_template_kwargs\` | Optional, and only \`{"enable_thinking": false}\` — which is how this API runs unless \`reasoning_effort\` asks for thinking. \`true\`, or any other key, is a \`400\`, and so is \`false\` beside a \`reasoning_effort\` other than \`off\` or \`none\` (naming \`reasoning_effort\`). |
+| \`tools\` | Optional. \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only: \`{"type": "function", "function": {"name", "description", "parameters", "strict"}}\` for your own functions, and \`{"type": "web_search"}\`, \`{"type": "web_fetch"}\` or \`{"type": "deep_research"}\` for tools the server runs. Not together with \`response_format\`. See [tool calling](/docs/tools). |
 | \`tool_choice\` | Optional, with \`tools\`: \`"auto"\` (the default), \`"none"\`, \`"required"\`, \`{"type": "function", "function": {"name": "…"}}\` or \`{"type": "web_search"}\`. |
 | \`parallel_tool_calls\` | Optional boolean, with \`tools\`. Passed to the model as sent. |
 
@@ -213,6 +225,12 @@ That is the complete list. **Any other field is a \`400\`** —
 \`"Unsupported field: top_p."\`, with the field in \`param\`. The same goes
 for an unknown key inside \`stream_options\`, \`response_format\` or
 \`chat_template_kwargs\`.
+
+\`reasoning_effort\` is the one field here that asks for thinking, and it
+works on \`${SECOND_MODEL_ID}\` — a model that exists only on the deployments
+that run it. Read \`reasoning_efforts\` on [\`GET /v1/models\`](/docs/models)
+before you send a level: \`"reasoning_effort": "high"\` to a model that lists
+only \`off\` is a \`400\`.
 
 With \`tools\`, a \`messages\` list may also hold the assistant turn that made
 the calls — its \`tool_calls\` as received, \`content\` text or \`null\` — and a
@@ -227,9 +245,9 @@ const LATER_JSON_MODE = `
 ## JSON mode
 
 With \`response_format\`, the engine **constrains decoding**: the answer is
-valid JSON, not prose that usually parses. Only \`${MODEL_ID}\` takes it; on
-any other model the request is a \`400\` naming \`response_format\`, never an
-unconstrained answer.
+valid JSON, not prose that usually parses. Only \`${MODEL_ID}\` and
+\`${SECOND_MODEL_ID}\` take it; on any other model the request is a \`400\`
+naming \`response_format\`, never an unconstrained answer.
 
 * \`{"type": "json_object"}\` — any JSON object. Say in the prompt what it
   should contain.

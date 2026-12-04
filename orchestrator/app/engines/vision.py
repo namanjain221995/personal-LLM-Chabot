@@ -224,9 +224,11 @@ _FIT_MAX_JPEG_PIXELS = 89_478_485
 
 def image_token_budget(reserved_tokens: int = 0) -> int:
     """Image tokens this turn's pictures may take (see `_IMAGE_TOKEN_BUDGET`)."""
-    from .. import context
+    from .. import context, llm
 
-    window = context.known_window(settings.openai_base_url)
+    # The window of the engine that will answer: the second answer model's
+    # on a turn that chose it (2026-12-04), the main model's otherwise.
+    window = context.known_window(llm.resolve_model_choice("smart")[0])
     # A small window keeps a quarter for the answer (fit_request's own rule).
     reserve = min(_IMAGE_ANSWER_RESERVE, window // 4)
     room = window - int(settings.context_safety_margin) - reserve - int(reserved_tokens)

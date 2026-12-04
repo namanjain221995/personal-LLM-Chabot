@@ -22,7 +22,7 @@ reason for every `FAIL` and the observed failure behind every `XFAIL`.
 
 | area | module | feature marker |
 |---|---|---|
-| models list / retrieve / 404 | `test_models.py` | core; `model_catalogue`, `output_ceiling`, `limits_off` |
+| models list / retrieve / 404, capability flags, thinking levels | `test_models.py` | core; `model_catalogue`, `output_ceiling`, `limits_off`, `reasoning_effort` |
 | responses, sync: text, usage, read back, refusals; the 1,000,000 ceiling accepted, and one above it refused only when the model advertises exactly that ceiling | `test_responses.py` | core; `output_ceiling` |
 | responses, stream: event order, `sequence_number`, usage only on the terminal event, deltas = done text, raw SSE headers | `test_responses_stream.py` | core; `output_ceiling` |
 | responses, background: 202 → poll → completed; cancel → cancelled, idempotent; a cancel never walks back a finished response | `test_background.py` | core |
@@ -56,6 +56,8 @@ to have built (`techsara_conformance/features.py`):
 | `files` / `uploads` | has `POST /v1/files` / `POST /v1/uploads` |
 | `uploads_resume` | has `GET /v1/uploads/{id}` |
 | `files_model_input` | mentions the `input_file` part |
+| `tool_calling` | schema `ResponsesRequest` declares `tools` |
+| `reasoning_effort` | schema `Model` declares `reasoning_efforts` |
 
 A planned feature's tests still **run**, marked `xfail(strict=True)`. A pass is
 therefore a failure (`XPASS(strict)`), never a quiet green. The header and
@@ -166,6 +168,7 @@ separate `--keys-file keys.json` as a test path and then cannot find
 | `TECHSARA_API_KEY_SCOPES` | unknown | scopes of `TECHSARA_API_KEY`, for the scope check |
 | `--conformance-report=PATH` | none | write the result table as JSON |
 | `TECHSARA_{CHAT,VISION,OCR,EMBED,RERANK,WHISPER}_MODEL` | the six contract ids | a deployment that names a model differently |
+| `TECHSARA_ALT_MODEL` | `techsara4-35b` | the second answer model's id (CONTRACT-3 §8.9), on a deployment that runs it under another `ALT_MAIN_PUBLIC_ID`; nothing requires it to be listed |
 | `TECHSARA_SMALL_OUTPUT_TOKENS` | 16 | the budget of every ordinary generation |
 | `TECHSARA_EXPECT_CHAT_MAX_OUTPUT_TOKENS` | 1000000 | the advertised chat ceiling |
 | `TECHSARA_BACKGROUND_POLL_TIMEOUT_S`, `TECHSARA_REQUEST_TIMEOUT_S` | 180, 180 | client-side bounds |

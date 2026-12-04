@@ -49,6 +49,14 @@ export const env = {
   /** The chat model every generating test uses. */
   chatModel: process.env.TECHSARA_CHAT_MODEL || 'techsara-35b',
   /**
+   * The second answer model (CONTRACT-3 §8.9, 2026-12-04). It exists ONLY on
+   * the deployments that run its engine, so no test requires it: the tests
+   * that read it do so only when GET /v1/models lists it, and the suite stays
+   * valid against a deployment without it. Its id is a setting there
+   * (ALT_MAIN_PUBLIC_ID).
+   */
+  altModel: process.env.TECHSARA_ALT_MODEL || 'techsara4-35b',
+  /**
    * Minimum gap between two requests to the API, across the whole run.
    * WHY 1100 ms by default (2026-09-13): stacks built before the "no usage
    * limits" decision still enforce 60 requests/minute per project; 1.1 s keeps a

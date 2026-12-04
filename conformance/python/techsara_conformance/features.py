@@ -231,13 +231,24 @@ FEATURES: Dict[str, Feature] = {
             _text_has('"input_file"', "the `input_file` content part"),
         ),
         # 2026-11-20: `tools` on both generating endpoints, techsara-35b only;
-        # the request schema declaring it is the evidence.
+        # the request schema declaring it is the evidence. Since 2026-12-04
+        # (§8.9) also on the second answer model, where the deployment runs it.
         Feature(
             "tool_calling",
             "tools / tool_choice on /v1/responses and /v1/chat/completions: function calls returned to the caller, "
-            "capabilities.tools true on the chat model only",
-            "CONTRACT-3 §8.8, §10.2, §15",
+            "capabilities.tools true on the chat model and, when listed, the second answer model only",
+            "CONTRACT-3 §8.8, §8.9, §10.2, §15",
             _schema_has("ResponsesRequest", "tools"),
+        ),
+        # 2026-12-04: thinking levels. The Model schema declaring
+        # `reasoning_efforts` is the evidence — the field every model object
+        # carries, whether or not the deployment runs the second answer model.
+        Feature(
+            "reasoning_effort",
+            "reasoning_efforts on every model object (`[\"off\"]`, the four levels on the second answer model, "
+            "null on a model that is not a chat model); reasoning.effort / reasoning_effort on the generating endpoints",
+            "CONTRACT-3 §8.9, §15",
+            _schema_has("Model", "reasoning_efforts"),
         ),
     ]
 }

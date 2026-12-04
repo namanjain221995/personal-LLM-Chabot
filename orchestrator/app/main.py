@@ -1858,6 +1858,11 @@ class LiveGeneration:
         self._relay_observed = False
         #: ChatRequest.effort, for the relay histogram's label.
         self.effort = ""
+        #: Which answer model wrote this turn (docs/ALT-MODEL.md §3.2):
+        #: {"answer_model": <public id>, "reasoning_effort": <level>} on every
+        #: assistant row the server stores for it, failure records included.
+        #: Empty when no second model is configured: the meta is today's.
+        self.model_stamp: dict = {}
 
     async def publish(self, event: str, data: dict) -> None:
         async with self.cond:
@@ -2469,14 +2474,20 @@ async def _record_usage_event(
     record = _attempt_record(gen, streamed=ttft is not None)
     from . import metrics as _metrics
 
+    # docs/ALT-MODEL.md §3.2: the PUBLIC id of the model that answered and,
+    # for the second model, its thinking level. Empty when no second model is
+    # configured, so such a deployment's rows are exactly today's.
+    stamp = dict(getattr(gen, "model_stamp", None) or {})
+    on_alt = bool(stamp) and stamp.get("answer_model") != llm.MAIN_PUBLIC_ID
     _metrics.inc(
         "chat_request_attempts_total",
         "Chat generation attempts by terminal state and the engine that served them.",
         terminal_state=record["terminal_state"],
         # The metric's `engine` vocabulary is the breaker's (CONTRACT §7.2):
         # the primary is "main" there, and in one-model mode (v2 §1) it is
-        # the only engine an attempt can name.
-        engine="main",
+        # the only engine an attempt can name — except a turn that chose the
+        # second answer model ("alt", the /v1 engine key for it).
+        engine="alt" if on_alt else "main",
     )
     await usage.record_async(
         user_id=gen.user_id,
@@ -2485,7 +2496,8 @@ async def _record_usage_event(
         generation_id=gen.generation_id,
         route=str(meta.get("route") or ("chat" if status == usage.OK else "unknown")),
         effort=effort,
-        model=str(meta.get("model") or ""),
+        # A turn that died before its meta still names the model it was on.
+        model=str(meta.get("model") or (stamp.get("answer_model") if on_alt else "") or ""),
         mode=str(meta.get("mode") or ""),
         input_tokens=tokens.get("prompt_tokens"),
         output_tokens=tokens.get("completion_tokens"),
@@ -2502,6 +2514,7 @@ async def _record_usage_event(
             # In `meta` rather than a column: the table's shape is settled.
             "intent_id": gen.intent_id,
             **record,
+            **stamp,
         },
     )
 
@@ -2690,6 +2703,14 @@ class ChatRequest(BaseModel):
     effort: Literal[
         "fast", "think", "max", "low", "medium", "high", "extra_high"
     ] = "think"
+    # A SECOND ANSWER MODEL (2026-12-04, docs/ALT-MODEL.md §3.2). The public
+    # id of the model that answers: llm.MAIN_PUBLIC_ID (the default, today's
+    # request) or settings.alt_main_public_id when that model is configured;
+    # anything else is a 422 (`_answer_model_choice`). With the second model
+    # `reasoning_effort` is its thinking level and `effort` is derived from it
+    # by the server; with the first model `reasoning_effort` is ignored.
+    answer_model: Optional[str] = Field(default=None, max_length=64)
+    reasoning_effort: Optional[str] = Field(default=None, max_length=16)
     agent: bool = False
     # Deep Research (2026-08-30): the iterative mode — plan, search, read,
     # find the gaps, search again, then write a cited report. Explicit only:
@@ -2859,6 +2880,36 @@ class ChatRequest(BaseModel):
         # (meta.effort) see only fast|think|max.
         self.effort = llm.normalize_effort(self.effort)
         return self
+
+    @model_validator(mode="after")
+    def _answer_model_choice(self) -> "ChatRequest":
+        # docs/ALT-MODEL.md §3.2. Validated here, so a resume that rebuilds
+        # the request from its snapshot (app/continuity.py) re-derives exactly
+        # what the first attempt ran with — and refuses it the same way once
+        # the second model is gone.
+        chosen = self.answer_model
+        if chosen is None or chosen == llm.MAIN_PUBLIC_ID:
+            # The first model: its level is `effort`, as today. A level the
+            # composer kept from the second model is not this model's.
+            self.reasoning_effort = None
+            return self
+        if not llm.alt_main_configured() or chosen != settings.alt_main_public_id:
+            raise ValueError(f"answer_model must be one of: {', '.join(_answer_model_ids())}")
+        level = (self.reasoning_effort or "off").strip().lower()
+        if level == "none":
+            level = "off"  # the OpenAI spelling of the same level
+        if level not in llm.ALT_REASONING_EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of: {', '.join(llm.ALT_REASONING_EFFORTS)}")
+        self.reasoning_effort = level
+        # The SERVER derives `effort`; whatever the client sent is ignored.
+        # Never "max": the Max loop and best-of-N are the first model's.
+        self.effort = "fast" if level == "off" else "think"
+        return self
+
+    @property
+    def alt_model(self) -> bool:
+        """Did this turn choose the second answer model (validated above)?"""
+        return self.answer_model is not None and self.answer_model != llm.MAIN_PUBLIC_ID
 
     @model_validator(mode="after")
     def _require_input(self) -> "ChatRequest":
@@ -3932,6 +3983,8 @@ async def _store_failure(gen: "LiveGeneration", partial: str, *, resumable: bool
         # the browser reads the record as that answer's failed attempt, not
         # as a version of its own (frontend/lib/branching.ts buildTree).
         **({"branch": dict(gen.answer_branch)} if gen.answer_branch else {}),
+        # Which model the failed attempt was on (docs/ALT-MODEL.md §3.2).
+        **dict(getattr(gen, "model_stamp", None) or {}),
         "error": {
             "message": gen.error,
             "code": gen.error_code,
@@ -4060,6 +4113,9 @@ async def _store_answer(gen: "LiveGeneration") -> None:
     meta.setdefault("generation_id", gen.generation_id)
     if getattr(gen, "mode", None):
         meta.setdefault("mode", gen.mode)  # review F4
+    for key, value in (getattr(gen, "model_stamp", None) or {}).items():
+        # Which model answered (docs/ALT-MODEL.md §3.2), so a reload shows it.
+        meta.setdefault(key, value)
     if gen.answer_branch:
         # The request said where this answer belongs in the conversation tree
         # (a "Try again", an edit): store it THERE. Without it the row attaches
@@ -4458,6 +4514,80 @@ def _as3_deliverable_shape(published: Sequence[dict]) -> Optional[dict]:
 # --- AS3 intent-capability END ---
 
 
+# ---------------------------------------------------------------------------
+# The answer models a person may choose (docs/ALT-MODEL.md §3.1, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+#: The first model's levels: the ids the composer sends as `effort` today
+#: (llm.REASONING_EFFORTS), in that order. "Instant" is the no-thinking level
+#: on both models (owner).
+_MAIN_EFFORTS = (
+    {"id": "fast", "label": "Instant", "description": "Answers right away"},
+    {"id": "think", "label": "Thinking", "description": "Thinks before answering"},
+    {"id": "max", "label": "Max", "description": "Longest thinking, checks its work"},
+)
+#: The second model's levels (llm.ALT_REASONING_EFFORTS), in that order.
+_ALT_EFFORTS = (
+    {"id": "off", "label": "Instant", "description": "Answers right away"},
+    {"id": "low", "label": "Low", "description": "A little thinking"},
+    {"id": "high", "label": "High", "description": "For most tasks"},
+    {"id": "xhigh", "label": "Extra high", "description": "For hard problems"},
+)
+
+
+def _answer_model_ids() -> List[str]:
+    """The `answer_model` values POST /chat accepts on this deployment."""
+    ids = [llm.MAIN_PUBLIC_ID]
+    if llm.alt_main_configured():
+        ids.append(settings.alt_main_public_id)
+    return ids
+
+
+def _window_words(tokens: int) -> str:
+    """1,000,000 → "1M", 262,144 → "262K": the window as the picker says it."""
+    tokens = int(tokens)
+    if tokens >= 1_000_000:
+        millions = tokens / 1_000_000
+        return f"{millions:.0f}M" if tokens % 1_000_000 == 0 else f"{millions:.1f}M"
+    return f"{round(tokens / 1000)}K"
+
+
+def _chat_models_payload() -> dict:
+    """GET /chat/models. Every id, label and level comes from here, so the
+    composer hard-codes none of them; the second model is listed only when it
+    is configured. The first model's window is the one the app sizes against
+    (served, else configured), never a number written here."""
+    window = context.known_window(settings.openai_base_url)
+    models = [
+        {
+            "id": llm.MAIN_PUBLIC_ID,
+            "label": settings.main_label,
+            "description": f"Fastest. {_window_words(window)} context.",
+            # The composer's own default level (frontend/lib/prefs.ts).
+            "default_effort": "fast",
+            "efforts": [dict(e) for e in _MAIN_EFFORTS],
+        }
+    ]
+    if llm.alt_main_configured():
+        models.append(
+            {
+                "id": settings.alt_main_public_id,
+                "label": settings.alt_main_label,
+                "description": "Newest model. Adjustable thinking.",
+                "default_effort": "off",
+                "efforts": [dict(e) for e in _ALT_EFFORTS],
+            }
+        )
+    return {"default": llm.MAIN_PUBLIC_ID, "models": models}
+
+
+@app.get("/chat/models")
+async def chat_models(http_request: Request) -> dict:
+    """The answer models and their thinking levels (docs/ALT-MODEL.md §3.1)."""
+    await _require_viewer(http_request)
+    return _chat_models_payload()
+
+
 @app.post("/chat")
 async def chat_route(http_request: Request) -> StreamingResponse:
     """POST /chat: the principal FIRST, the body second (2026-09-13).
@@ -4515,6 +4645,27 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
     # design C16): such an answer is never counted clean later.
     isolation_stamp = {"ok": True}
 
+    # THE ANSWER MODEL (docs/ALT-MODEL.md §3.2, 2026-12-04). `ChatRequest`
+    # validated the choice and derived `effort`; the worker runs the whole
+    # turn inside `llm.set_alt_main` when the second model was chosen.
+    # `model_stamp` is what the meta, the stored rows and the ledger say
+    # answered. Empty when no second model is configured: every meta is today's.
+    alt_turn = request.alt_model
+    model_stamp: dict = {}
+    if alt_turn:
+        model_stamp.update(
+            answer_model=settings.alt_main_public_id, reasoning_effort=request.reasoning_effort
+        )
+    elif llm.alt_main_configured():
+        model_stamp["answer_model"] = llm.MAIN_PUBLIC_ID
+
+    def _answered_by_first_model() -> None:
+        """A turn on the second model whose answer came from a path that runs
+        only on the first one (the Salesforce bridge, a video's stored
+        overview): the meta says so instead of claiming the second model."""
+        model_stamp.clear()
+        model_stamp["answer_model"] = llm.MAIN_PUBLIC_ID
+
     def meta_extras(route: Optional[str]) -> dict:
         """V2 §2: meta gains mode / model (served model id) / effort — merged
         in centrally so the engines keep emitting their v1 shapes untouched.
@@ -4567,6 +4718,16 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         else:  # "chat": assistant mode or the salesforce chat class (§3a)
             extras["model"] = llm.served_model_id(request.model)
             extras["effort"] = request.effort
+        if model_stamp.get("answer_model") == settings.alt_main_public_id and alt_turn:
+            # Every route's model calls ran on the second model; the meta
+            # names it by its PUBLIC id, never the checkpoint's (§1).
+            extras["model"] = settings.alt_main_public_id
+        elif alt_turn:
+            # Answered by a first-model-only path (`_answered_by_first_model`):
+            # the main model's served id, as any first-model turn's meta has
+            # (`served_model_id` would name the second model in this context).
+            extras["model"] = settings.llm_model
+        extras.update(model_stamp)
         return extras
 
     # V9: within-chat memory comes from the messages the frontend sends (robust,
@@ -4744,6 +4905,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
     gen.mode = request.mode
     gen.answer_branch = request.answer_branch
     gen.effort = str(request.effort or "")
+    gen.model_stamp = model_stamp
     # ONE commit for acceptance (2026-09-14): a NEW intent is written as
     # `running` — its worker starts below without a further await on the
     # database — and the parked rows it supersedes (see the `keep` comment
@@ -4944,6 +5106,17 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             "salesforce_api": settings.sf_api_version,
             "model_choice": request.model,
             "model": llm.served_model_id(request.model),
+            # A turn on the second model: its PUBLIC id (the trace is the
+            # viewer's to read), and its level. Absent otherwise.
+            **(
+                {
+                    "model": settings.alt_main_public_id,
+                    "answer_model": settings.alt_main_public_id,
+                    "reasoning_effort": request.reasoning_effort,
+                }
+                if alt_turn
+                else {}
+            ),
         },
     )
     # The FIRST event names the generation, so the browser can mark its turn
@@ -4966,6 +5139,9 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                 # stopped Salesforce answer says what it is for good
                 # (toggle-off isolation, review F1/F4).
                 "mode": request.mode,
+                # And with the model (docs/ALT-MODEL.md §3.2): a stopped
+                # answer still says which model wrote it.
+                **model_stamp,
                 **({"test_case_id": request.test_case_id} if request.test_case_id else {}),
             },
         )
@@ -5083,6 +5259,27 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             if isinstance(piece, str) and len(streamed_text) < _MAX_STREAM_PIECES:
                 streamed_text.append(piece)
         if event == "meta":
+            if (
+                alt_turn
+                and model_stamp.get("answer_model") != llm.MAIN_PUBLIC_ID
+                and (
+                    # The Salesforce bridge (sf_assistant service, SFK
+                    # pipeline) answers from the first model's engine, not
+                    # through llm.py; an engine may also say so itself (a
+                    # video's stored overview).
+                    data.get("engine") == "sf_assistant"
+                    or "sfk_route" in data
+                    or data.get("answer_model") == llm.MAIN_PUBLIC_ID
+                )
+            ):
+                _answered_by_first_model()
+                await gen.publish(
+                    "status",
+                    {
+                        "text": f"{settings.main_label} wrote this answer: this feature does not "
+                        f"run on {settings.alt_main_label} yet."
+                    },
+                )
             data = {
                 **data,
                 **meta_extras(data.get("route")),
@@ -5335,7 +5532,18 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         )
         reads = _ContextReads(_context_concurrent_reads_enabled())
         cancel_pending_task: Optional[asyncio.Task] = None
+        alt_token = None
         try:
+            if alt_turn:
+                # THE SECOND ANSWER MODEL (docs/ALT-MODEL.md §2-3). Set HERE, in
+                # the task that makes this turn's model calls, before any of
+                # them; every task the turn starts from now on (an artifact
+                # job, the background compaction, a research stage) copies it.
+                # A resume re-enters /chat from the stored snapshot, which
+                # carries `answer_model` and `reasoning_effort`, and lands here
+                # again. Inside the `try`, so a refusal is the turn's error,
+                # never a worker that dies before its `finally`.
+                alt_token = llm.set_alt_main(request.reasoning_effort)
             if gen.request_status != "running":
                 # A new intent was accepted as `running` in its acceptance
                 # commit; a resumed attempt (`accepted` by the retry) says so here.
@@ -5356,6 +5564,14 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                     "test_case_id": request.test_case_id,
                     "effort": request.effort,
                     "model_choice": request.model,
+                    **(
+                        {
+                            "answer_model": settings.alt_main_public_id,
+                            "reasoning_effort": request.reasoning_effort,
+                        }
+                        if alt_turn
+                        else {}
+                    ),
                     "has_attachments": bool(
                         request.pdf_data
                         or request.image_data
@@ -8059,6 +8275,8 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             await ending.step(query_trace.flush(), bound=_TRACE_FLUSH_BOUND_S)
             await ending.step(_finalize_generation(conv_key_outer, gen))
             query_trace.deactivate(trace_context)
+            if alt_token is not None:
+                llm.reset_alt_main(alt_token)
             if ending.cancelled:
                 raise asyncio.CancelledError()
 

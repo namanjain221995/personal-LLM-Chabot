@@ -1,5 +1,37 @@
 # Changelog
 
+## `/v1` second answer model `techsara4-35b` and thinking levels (2026-12-04)
+
+A deployment can now run a second answer model beside `techsara-35b`, and an
+API caller can choose it per request and ask it to think. Until now every `/v1`
+answer came from the one main model with thinking off.
+
+- `GET /v1/models` lists `techsara4-35b` after `techsara-35b` when the
+  deployment runs it (`ALT_MAIN_BASE_URL` and `ALT_MAIN_MODEL` both set):
+  chat, streaming, background, images, tools and JSON mode, a 262,144-token
+  window and a 32,768-token output ceiling. Otherwise it is listed nowhere and
+  a request naming it is `404 model_not_found`.
+- Every chat model object gains `reasoning_efforts`: `["off"]`, or
+  `["off", "low", "high", "xhigh"]` on `techsara4-35b` (`null` on a model that
+  writes no text).
+- New optional request field: `reasoning: {"effort": …}` on
+  `/v1/responses`, `reasoning_effort` on `/v1/chat/completions`. `off` (the
+  default) or `none`, `low`, `high`, `xhigh`. A level the model does not list is
+  a 400 naming the field; `techsara-35b` takes `off`/`none` only.
+- The thinking text is never returned; its tokens are in `usage.output_tokens`,
+  and `max_output_tokens` bounds thinking and answer together. A thinking
+  request that names no budget gets the model's whole output ceiling.
+- Tools (functions and the three server tools, every round on the same model
+  at the same level), JSON mode, images, streaming, background and `store`
+  work on `techsara4-35b`. It has its own capacity gate
+  (`ALT_MAIN_MAX_CONCURRENT`, 4) and is never continued after an interrupt:
+  a run cut after its first answer token fails with the retry-safe
+  `model_unavailable` (its engine refuses continuation).
+- A request that names no level, on any model, sends its engine exactly what
+  it did before. The internal checkpoint name is never shown.
+- CONTRACT §8.9 (new), §8.1, §8.2, §8.8, §11, §12.2-§12.4, §15, API.md §16,
+  OpenAPI and the `/docs` pages; `tests/test_publicapi_alt_model.py`.
+
 ## `/v1` tool calling: your own functions, plus web search, page reading and deep research run by the server (2026-11-20)
 
 `/v1` refused `tools` outright, so a program using the API could not do what

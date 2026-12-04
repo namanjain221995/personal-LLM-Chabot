@@ -315,13 +315,20 @@ Request body (`models.ResponsesRequest`, `extra="forbid"`, strings stripped):
 | `max_output_tokens` | int, optional | ≥ 1; the ceiling is the smaller of the model's and the project's `max_output_tokens`; an explicit value over it is refused, not clamped; absent → `min(8192, ceiling)` | 400 `param: max_output_tokens` |
 | `temperature` | number, optional | 0.0–2.0; absent → 0.2 | 400 |
 | `metadata` | object of string → string | ≤ 16 keys, key 1–64 chars, value ≤ 512 chars | 400 |
-| `text` | `{format: {type, name?, schema?, strict?, description?}}`, optional | JSON mode (2026-10-27): `type` `text` / `json_object` / `json_schema` (`name` + `schema` ≤ 64 KiB required); sent as the engine's `response_format`; `techsara-35b` only; never continued after an interrupt | 400 `param: text.format` |
-| `tools`, `tool_choice`, `parallel_tool_calls` | optional | tool calling (2026-11-20), CONTRACT §8.8: `function` tools returned to the caller, `web_search` / `web_fetch` / `deep_research` run by this server; `techsara-35b` only | 400 `param: tools` |
+| `text` | `{format: {type, name?, schema?, strict?, description?}}`, optional | JSON mode (2026-10-27): `type` `text` / `json_object` / `json_schema` (`name` + `schema` ≤ 64 KiB required); sent as the engine's `response_format`; `techsara-35b` and `techsara4-35b` only; never continued after an interrupt | 400 `param: text.format` |
+| `tools`, `tool_choice`, `parallel_tool_calls` | optional | tool calling (2026-11-20), CONTRACT §8.8: `function` tools returned to the caller, `web_search` / `web_fetch` / `deep_research` run by this server; `techsara-35b` and `techsara4-35b` only | 400 `param: tools` |
+| `reasoning` | `{effort}`, optional | thinking level (2026-12-04), CONTRACT §8.9: `off` (default) / `none` / `low` / `high` / `xhigh`; a level outside the model's `reasoning_efforts` is refused by the planner (`planning._reasoning_effort`); only `techsara4-35b` lists more than `off` | 400 `param: reasoning.effort` |
 
 Any other field — `top_p`, `n`, `seed`, `workspace_id`, … — is a 400
 naming the field. The body is never echoed in an error.
 
-Every request runs at effort `fast` (thinking off, `streaming.PUBLIC_EFFORT`).
+Every request runs at effort `fast` (thinking off, `streaming.PUBLIC_EFFORT`),
+except a `techsara4-35b` request at a level other than `off`: that call is made
+at effort `think` with an answer plan that turns thinking on without the chat
+surface's 65,536-token floor, inside `llm.use_alt_main(level)` set in the
+producer task (`streaming._second_model`), so reasoning and answer share
+`max_output_tokens`. Reasoning deltas are dropped from the text and counted in
+`usage`.
 
 Optional header `Idempotency-Key` (§8).
 
@@ -408,8 +415,9 @@ Accepted fields, and nothing else (any other top-level field is
 | `temperature` | `temperature` |
 | `stream_options` | only `include_usage` is accepted |
 | `response_format` | `text.format` (`json_schema`'s nested object flattened); refusals name `response_format` |
-| `chat_template_kwargs` | nothing: accepted only as `{"enable_thinking": false}`, which every request already runs with |
+| `chat_template_kwargs` | nothing: accepted only as `{"enable_thinking": false}`, which every request runs with unless `reasoning_effort` asks for thinking (`false` together with a level other than `off`/`none`: 400 `param: reasoning_effort`) |
 | `tools`, `tool_choice`, `parallel_tool_calls` | the same fields (a function's nested `function` object flattened); `tool` messages and assistant `tool_calls` become `function_call_output` / `function_call` input items (CONTRACT §8.8) |
+| `reasoning_effort` | `reasoning.effort`; refusals name `reasoning_effort` (CONTRACT §8.9) |
 
 There is no `background` on this endpoint.
 
@@ -976,3 +984,27 @@ The surface gate: `api_contract.py` now reports
 and `tests/test_publicapi_files_publication.py` holds CONTRACT §7, the surface
 file and the served document to the same twenty-five operations and CONTRACT §9
 to `errors._CODES`.
+
+## 16. The second answer model and thinking levels (2026-12-04) — read from the code
+
+Contract: `docs/ALT-MODEL.md` §4 and CONTRACT §8.9. `techsara4-35b`
+(`registry.alt_public_id()`, `ALT_MAIN_PUBLIC_ID`) on engine key `alt`,
+declared when `registry._alt_configured()` (the restatement of
+`llm.alt_main_configured()` this module may make, plus the rule that it is not
+the main engine's address or checkpoint). `registry.public_model_ids()` is the
+full id list (the override read in `router._overrides` uses it).
+
+| decision | for `alt` | where |
+|---|---|---|
+| engine path | `llm.stream_chat_events`, the main model's call (`registry.LLM_ENGINES`), inside `llm.use_alt_main(level)` entered in `Generation._run` | `streaming._second_model`, `Generation._open_engine_stream` |
+| thinking | level ≠ `off`: `effort="think"` + `_THINKING_PLAN` (answer plan, thinking on, no sampling) so `max_tokens` is sent as planned; reasoning deltas dropped from the text, counted in `streamed_deltas` and the engine's `completion_tokens` | `streaming.THINKING_EFFORT`, `_thinks` |
+| default output | 8,192 at `off`; the model ceiling (32,768) at a level when the caller names none | `planning.plan_generation` |
+| liveness guard | `SidecarGuard` (non-durable: no witness; durable: `/metrics` witness from `engines.target("alt")`) — `MainGuard` reads the main controller | `streaming._default_guard`, `durable.Runtime._attempt` |
+| `PublicMainGeneration` (admission origin) | not entered: no admission lane | `Generation._run` |
+| gate | `alt`, `ALT_MAIN_MAX_CONCURRENT` (4), no yield to chat; never `main.*`, never LONG_OUTPUT; `admission_patient` / `admission_run_id` are passed and inert (`_is_primary` false) | `planning`, `capacity._config` |
+| window retry, applied ceiling, counted usage | as main: `_fit` sizes it with the engine's `/tokenize`, `context._measured` and `llm.get_applied_max_tokens()` describe this call | `_window_retry_tokens`, `planning.applied_max_output_tokens`, `_counted_usage` |
+| continuation | never, at any level: `ContinuationUnsupported` → durable `model_unavailable` (engine 400 "Qwen4 native chat encoding does not support continuing a final message") | `Generation._open_engine_stream` |
+| `response.queued`, `model_recovering`, engine controller | not used (main engine only); errors map through `engines.engine_error` | `streaming.engine_error`, `responses_sse` |
+| served window | probed like the router's and narrows `ALT_MAIN_CONTEXT_TOKENS` | `engines.PROBED_CHAT_ENGINES`, `router` |
+| file token count | `/tokenize` on the alt engine | `file_inputs.FileRun.measure_file_tokens` |
+| configuration removed under a stored run | `503 model_unavailable`, never the first model | `streaming._second_model` |

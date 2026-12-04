@@ -3287,7 +3287,10 @@ async def _run(
     # run when the model is READY. Without this the planning stage's own
     # budget cancelled the queued wait and the run "completed" with an
     # empty report.
-    await wait_admitted(what="deep_research", base_url=settings.openai_base_url)
+    # The engine that will answer: on a turn that chose the second answer
+    # model (2026-12-04) that is its engine, which has no breaker and no hold,
+    # so a first engine in recovery never parks a run it will not serve.
+    await wait_admitted(what="deep_research", base_url=llm.resolve_model_choice("smart")[0])
     # The business-zone date and time, with UTC beside it, from the same clock
     # `_parse_as_of` and `_resolve` read — one calendar for the whole run.
     # This was the UTC date (4810da0), then the process-local one; the

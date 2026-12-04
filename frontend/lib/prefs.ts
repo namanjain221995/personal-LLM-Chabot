@@ -8,6 +8,7 @@
 
 import type { ModelChoice, ReasoningEffort } from './types';
 import type { StorageLike } from './history';
+import { PUBLIC_ID_RE } from './orchestrator';
 
 /**
  * Phase 1: web search — off (never), auto (model decides), on (force).
@@ -30,7 +31,22 @@ export interface ChatPrefs {
    */
   sfLive: boolean;
   model: ModelChoice;
+  /**
+   * The thinking level of the DEFAULT answer model, sent as `effort`. On any
+   * other model it holds the value derived from that model's level
+   * (lib/chatModels.ts), so it is always a valid `effort` to send.
+   */
   effort: ReasoningEffort;
+  /**
+   * docs/ALT-MODEL.md §5: the answer model picked in the composer, by the
+   * public id GET /chat/models lists. Absent = the server's default model,
+   * which is also what every pref saved before this field reads as. Kept as
+   * the raw id: whether it is still offered is decided against the list when
+   * the composer renders and when a turn is sent, never here.
+   */
+  answerModel?: string;
+  /** The level picked on `answerModel` (sent as `reasoning_effort`). */
+  reasoningEffort?: string;
   agent: boolean;
   webSearch: WebSearchMode;
   /**
@@ -109,16 +125,28 @@ function sanitizeEffort(value: unknown): ReasoningEffort {
   return DEFAULT_PREFS.effort;
 }
 
+/** A model or level id in the shape the server issues, else nothing. */
+function sanitizeModelId(value: unknown): string | undefined {
+  return typeof value === 'string' && PUBLIC_ID_RE.test(value) ? value : undefined;
+}
+
 function sanitize(raw: unknown): ChatPrefs {
   const p = (raw ?? {}) as Partial<ChatPrefs>;
   const salesforce =
     typeof p.salesforce === 'boolean' ? p.salesforce : DEFAULT_PREFS.salesforce;
+  const answerModel = sanitizeModelId(p.answerModel);
+  // A level means nothing without the model it belongs to.
+  const reasoningEffort = answerModel ? sanitizeModelId(p.reasoningEffort) : undefined;
   return {
     salesforce,
     // Live Salesforce was removed: a value saved by the old UI is dropped here.
     sfLive: false,
     model: p.model === 'fast' || p.model === 'smart' ? p.model : DEFAULT_PREFS.model,
     effort: sanitizeEffort(p.effort),
+    // Present only when chosen, so a pref that never picked a model keeps
+    // exactly the shape (and the request) it had before the model picker.
+    ...(answerModel ? { answerModel } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
     // Both of these had composer toggles that are now gone, so a value saved
     // by the old UI can no longer be changed by the user. Left as-is, someone
     // who once switched search off would never search again, and someone who

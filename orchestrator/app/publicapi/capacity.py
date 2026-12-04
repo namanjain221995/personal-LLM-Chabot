@@ -56,6 +56,9 @@ architecture review of 2026-09-13 from the engines' own logs):
   asr        1 fleet-wide, yields to chat AND to dictation: whisper decodes
              ONE clip per replica, and saturating either Spark takes chat
              decode 71 → ~24 tok/s because the main model is TP=2.
+  alt        4 concurrent (ALT_MAIN_MAX_CONCURRENT, 2026-12-04): the second
+             answer model, `techsara4-35b`. No admission lanes behind it, so
+             this count is the whole public cap.
 
 NO CLOCK ENDS A /v1 WAIT (no-timeout design, 2026-09-13). `hold(wait_s=None)`
 waits until admitted, abandoned, or the caller's own physical guards say
@@ -110,9 +113,15 @@ GATE_OCR = registry.ENGINE_OCR
 GATE_EMBED = registry.ENGINE_EMBED
 GATE_RERANK = registry.ENGINE_RERANK
 GATE_ASR = registry.ENGINE_ASR
+#: The second answer model (2026-12-04, docs/ALT-MODEL.md §4): ALT_MAIN_MAX_CONCURRENT
+#: (4) public generations at a time, held for the whole generation. It has no
+#: admission lanes (`llm._is_primary` is false for it), so this count is its
+#: only public cap; it does not yield to chat, like the router, because the
+#: chat-busy probe cannot tell which model a chat turn is using.
+GATE_ALT = registry.ENGINE_ALT
 GATES = (
     GATE_MAIN_LONG, GATE_MAIN_EXTENDED, GATE_MAIN_NORMAL, GATE_ROUTER, GATE_OCR, GATE_EMBED,
-    GATE_RERANK, GATE_ASR,
+    GATE_RERANK, GATE_ASR, GATE_ALT,
 )
 
 #: The longest a waiter goes without an `on_wait` call.
@@ -171,6 +180,8 @@ def _config(engine: str) -> GateConfig:
         )
     if engine == GATE_ASR:
         return GateConfig(max(1, s_int("PUBLIC_API_ASR_MAX_CONCURRENT", 1)), 0, 5.0)
+    if engine == GATE_ALT:
+        return GateConfig(max(1, s_int("ALT_MAIN_MAX_CONCURRENT", 4)), 0, 5.0)
     raise ValueError(f"unknown capacity gate {engine!r} (known: {GATES})")
 
 
@@ -983,6 +994,7 @@ def _long_output_seats(fallback: int) -> int:
 __all__ = [
     "Abandoned",
     "GATES",
+    "GATE_ALT",
     "GATE_ASR",
     "GATE_EMBED",
     "GATE_MAIN_EXTENDED",

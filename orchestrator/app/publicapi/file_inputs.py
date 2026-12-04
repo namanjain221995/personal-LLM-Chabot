@@ -730,12 +730,13 @@ class FileRun:
         either direction; it is what `llm._fit` asks anyway.
 
         Only engines with `/tokenize` in front of a text window (techsara-35b,
-        the router); the OCR model plans on its own image bound. Counted in a
-        child task so the count's context variables never touch the caller's."""
+        the second answer model, the router); the OCR model plans on its own
+        image bound. Counted in a child task so the count's context variables
+        never touch the caller's."""
         if self.prepared is None:
             raise RuntimeError("FileRun.measure_file_tokens() before prepare()")
         model = self.plan.model
-        if model.engine not in (registry.ENGINE_MAIN, registry.ENGINE_ROUTER):
+        if model.engine not in (*registry.LLM_ENGINES, registry.ENGINE_ROUTER):
             return None
         text, image_tokens = self._file_text_and_images()
         if not text:

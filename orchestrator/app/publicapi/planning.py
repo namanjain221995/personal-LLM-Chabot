@@ -157,6 +157,10 @@ class GenerationPlan:
     response_format: Optional[Dict[str, Any]] = None
     #: Tool calling (2026-11-20): `ResponsesRequest.tool_config()`, or None.
     tools: Optional[Dict[str, Any]] = None
+    #: Thinking level (2026-12-04): one of the model's `reasoning_efforts`
+    #: (`off` included) for a model that thinks on this API, or None for one
+    #: that does not — whose engine request is then exactly what it was.
+    reasoning_effort: Optional[str] = None
 
     @property
     def engine(self) -> str:
@@ -334,8 +338,10 @@ def plan_generation(
     if model.engine == registry.ENGINE_MAIN and not _TRANSPORT_CHECKED:
         transport_timeout_is_sufficient()
 
+    reasoning_effort = _reasoning_effort(request_model, model, endpoint)
+
     response_format = request_model.response_format()
-    if response_format is not None and model.engine != registry.ENGINE_MAIN:
+    if response_format is not None and model.engine not in registry.LLM_ENGINES:
         # Refused, not answered unconstrained (CONTRACT §8): a caller who
         # asked for JSON must never get prose it has to discover is prose.
         raise errors.invalid_request(
@@ -387,6 +393,15 @@ def plan_generation(
             )
         ceiling = min(ceiling, int(project_max_output_tokens))
     default = int(model.default_max_output_tokens or registry.public_default_max_output_tokens())
+    if reasoning_effort not in (None, registry.REASONING_OFF):
+        # THINKING SHARES THE OUTPUT BUDGET (2026-12-04). The engine is sent
+        # ONE max_tokens for reasoning and answer together (streaming's
+        # thinking plan; OpenAI's meaning of max_output_tokens for a
+        # reasoning model), so an explicit value is honoured exactly. With no
+        # value the model's whole ceiling is the budget rather than the
+        # 8,192 default: a `high`/`xhigh` thought routinely outgrows 8,192
+        # and would leave a request that named nothing with no answer.
+        default = ceiling
     requested = request_model.resolve_max_output_tokens(ceiling=ceiling, default=default)
     explicit = request_model.max_output_tokens is not None
 
@@ -436,14 +451,16 @@ def plan_generation(
     reserve = int(model.context_reserve or 0)
     if window > 0:
         room = window - counted - reserve
-        if room < 1 and model.engine != registry.ENGINE_MAIN:
+        if room < 1 and model.engine not in registry.LLM_ENGINES:
             # No numbers: `counted` is an estimate on the router, and "the
             # input is N tokens" would be a claim a developer debugs against.
             raise errors.context_length_exceeded()
         planned = max(1, min(requested, room))
     else:
         planned = requested
-    for_engine = requested if model.engine == registry.ENGINE_MAIN else planned
+    # The main and the second answer model are sent `requested`: `llm._fit`
+    # re-clamps it with the engine's own /tokenize count (CLAMP_EXACT).
+    for_engine = requested if model.engine in registry.LLM_ENGINES else planned
 
     # The ROUTER gate's token charge is taken at the byte bound, never the
     # estimate (adversarial review 2026-09-13): the Qwen pre-tokenizer
@@ -462,6 +479,10 @@ def plan_generation(
     yield_to_chat = False
     if model.engine == registry.ENGINE_MAIN:
         gate = main_gate_for(planned)
+    elif model.engine == registry.ENGINE_ALT:
+        # Its own count (ALT_MAIN_MAX_CONCURRENT): no admission lanes, no
+        # LONG_OUTPUT seat and no main.* gate is behind the second model.
+        gate = registry.ENGINE_ALT
     elif model.engine == registry.ENGINE_ROUTER:
         gate, weight = registry.ENGINE_ROUTER, footprint
     elif model.engine == registry.ENGINE_OCR:
@@ -491,7 +512,34 @@ def plan_generation(
         image_count=int(images),
         response_format=response_format,
         tools=tool_config,
+        reasoning_effort=reasoning_effort,
     )
+
+
+def _reasoning_effort(
+    request_model: models.ResponsesRequest,
+    model: registry.PublicModel,
+    endpoint: str,
+) -> Optional[str]:
+    """The thinking level this generation runs at, or the 400 that says the
+    model does not take it (2026-12-04).
+
+    Refused, never downgraded (CONTRACT §8): a caller who asked for `high`
+    and got an answer made without thinking would have to discover that from
+    the answer. `off` (and `none`) is on every model's list. None for a model
+    whose only level is `off`, so its plan, spec and engine request carry
+    nothing they did not carry before."""
+    level = request_model.reasoning_effort()
+    offered = tuple(model.reasoning_efforts or registry.NO_REASONING)
+    if level not in offered:
+        raise errors.invalid_request(
+            f"The model `{model.id}` does not support reasoning effort `{level}`; "
+            f"it takes {', '.join(f'`{item}`' for item in offered)}.",
+            param="reasoning_effort" if endpoint == registry.ENDPOINT_CHAT_COMPLETIONS else "reasoning.effort",
+        )
+    if offered == registry.NO_REASONING:
+        return None
+    return level
 
 
 def _tool_call_bytes(messages: List[Dict[str, Any]]) -> int:
@@ -570,9 +618,10 @@ def applied_max_output_tokens(
     the prompt count the engine REPORTED; and `planned` only when the engine
     reported nothing. This can exceed `planned` when the estimate over-counted
     the prompt — the engine really was allowed more, and the terminal event
-    says what is true rather than what was guessed.
+    says what is true rather than what was guessed. The second answer model
+    (2026-12-04) is sized by the same `_fit`, so it follows the same rule.
     """
-    if engine != registry.ENGINE_MAIN:
+    if engine not in registry.LLM_ENGINES:
         return max(1, int(planned))
     if llm_applied is not None and int(llm_applied) > 0:
         return int(llm_applied)

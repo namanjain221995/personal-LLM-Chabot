@@ -652,7 +652,13 @@ async def run_video_engine(
             await emit("token", {"text": piece})
         await emit(
             "meta",
-            {"route": "video", "effort": picked, "report_files": report_files, "video": _video_meta(rows, [], [])},
+            {
+                "route": "video", "effort": picked, "report_files": report_files, "video": _video_meta(rows, [], []),
+                # The overview was written by the upload-time analysis, which
+                # runs on the first model whatever this turn chose
+                # (docs/ALT-MODEL.md §3.2): said, not claimed for the second.
+                **({"answer_model": llm.MAIN_PUBLIC_ID} if llm.alt_main_active() else {}),
+            },
         )
         return text
 

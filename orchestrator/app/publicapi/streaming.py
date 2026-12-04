@@ -64,7 +64,9 @@ as the retry-safe `model_unavailable`.
 
 It also never asks for thinking. `PUBLIC_EFFORT` is `fast`, which on this
 deployment means the reasoning pass is off — see the constant for the billing
-reason, which is not the obvious one.
+reason, which is not the obvious one. The one exception is a request to the
+second answer model (`techsara4-35b`, engine `alt`, 2026-12-04) that named a
+`reasoning.effort` level; see the constant for how its budget is honoured.
 """
 from __future__ import annotations
 
@@ -73,6 +75,7 @@ import contextlib
 import inspect
 import logging
 import time
+import types
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Union
 
@@ -108,12 +111,42 @@ SSE_HEADERS: Dict[str, str] = {
 #: platform cannot honour is rejected, never silently ignored") and CONTRACT
 #: §12's clamp, and bill them for tokens they capped. With thinking off,
 #: `max_tokens` is passed through exactly as the caller asked for it.
+#:
+#: THE ONE EXCEPTION (2026-12-04): a request to the second answer model at a
+#: `reasoning.effort` other than `off`. That call is made at THINKING_EFFORT
+#: with `_THINKING_PLAN`, an answer plan that DECIDES thinking: such a plan
+#: turns the reasoning pass on, and `stream_chat_events` then sends
+#: `max_tokens` exactly as given — no 65,536 floor, no client-side budget —
+#: so reasoning and answer share the caller's `max_output_tokens`, as they do
+#: on OpenAI's reasoning models. The level itself rides in
+#: `chat_template_kwargs.reasoning_effort` (`llm.reasoning_extra_body` inside
+#: `llm.use_alt_main`).
 PUBLIC_EFFORT = "fast"
+THINKING_EFFORT = "think"
+
+
+@dataclass(frozen=True)
+class _ThinkingPlan:
+    """The `answer_plan` a thinking `/v1` call is made with: it decides
+    thinking ON and samples nothing (`stream_chat_events` reads only these
+    two attributes). The ONLY plan `/v1` ever forwards: chat's sampling
+    plans (top_p, top_k, min_p, presence_penalty) never ride on a `/v1`
+    request (answer-quality C6/C10, tests/test_publicapi_sampling_untouched.py),
+    so `sampling` is an immutable empty mapping."""
+
+    enable_thinking: bool = True
+    sampling: Mapping[str, Any] = field(default_factory=lambda: types.MappingProxyType({}))
+
+
+_THINKING_PLAN = _ThinkingPlan()
 
 #: `llm.stream_chat_events` yields `(kind, delta)`; only these two kinds exist
 #: today and only the first is the answer. A reasoning delta is dropped rather
 #: than streamed: `/v1` publishes no thinking channel, and appending it to the
 #: answer is the bug fourteen chat call sites had to be taught not to make.
+#: Dropped from the TEXT only: it is generated output, so it is in the
+#: engine's `completion_tokens`, in `streamed_deltas`, and it feeds the
+#: liveness guard (a long thought is not a silent engine).
 TOKEN_KIND = "token"
 REASONING_KIND = "reasoning"
 #: `llm.stream_chat_events` with `tools`: one fragment of a streamed call.
@@ -190,6 +223,10 @@ class GenerationSpec:
     #: Plain JSON, so a durable run's stored spec keeps it; a stored spec from
     #: before this field loads with None.
     tools: Optional[Dict[str, Any]] = None
+    #: Thinking level (2026-12-04): `GenerationPlan.reasoning_effort`. None
+    #: on every model that does not think on `/v1` — and for a stored spec
+    #: from before this field, which loads with None.
+    reasoning_effort: Optional[str] = None
 
     @property
     def planned(self) -> int:
@@ -224,6 +261,7 @@ def spec_from_plan(
         bounded_input_tokens=plan.bounded_input_tokens,
         response_format=plan.response_format,
         tools=plan.tools,
+        reasoning_effort=plan.reasoning_effort,
     )
 
 
@@ -504,7 +542,10 @@ class Generation:
         spec = self.spec
         wanted = max_tokens if max_tokens is not None else self.attempt_max_tokens
         tokens = int(wanted if wanted is not None else spec.max_tokens)
-        if spec.engine == registry.ENGINE_MAIN:
+        if spec.engine in registry.LLM_ENGINES:
+            # The main model, and the second answer model (2026-12-04): the
+            # SAME call, which `_run` makes inside `llm.use_alt_main` for the
+            # second one — so tools, JSON mode and images share one path.
             kwargs: Dict[str, Any] = dict(
                 model_choice="smart",
                 effort=spec.effort,
@@ -531,6 +572,15 @@ class Generation:
                 kwargs["on_dispatch"] = self._dispatched
             if self.admission_run_id and "admission_run_id" in accepted:
                 kwargs["admission_run_id"] = self.admission_run_id
+            if self.continue_final_message and spec.engine == registry.ENGINE_ALT:
+                # The second answer model is NEVER continued, at any level
+                # (docs/ALT-MODEL.md §4). Its engine refuses the request —
+                # "Qwen4 native chat encoding does not support continuing a
+                # final message", HTTP 400, verified live 2026-12-04 — and a
+                # thought could not be continued anyway: its text was never
+                # sent to the caller nor kept. The durable runner fails the
+                # run with the retry-safe `model_unavailable`.
+                raise ContinuationUnsupported()
             if self.continue_final_message:
                 # JSON mode cannot be continued: the engine's grammar would
                 # start a new document after the partial one already sent.
@@ -541,6 +591,10 @@ class Generation:
                 # Only when asked, so every other /v1 call is sent exactly
                 # what it was before JSON mode existed.
                 kwargs["response_format"] = spec.response_format
+            if _thinks(spec):
+                # See PUBLIC_EFFORT: reasoning and answer share `max_tokens`.
+                kwargs["effort"] = THINKING_EFFORT
+                kwargs["answer_plan"] = _THINKING_PLAN
             if spec.tools:
                 # A call cannot be continued: the engine would be extending
                 # text while its parser waits for a call it never opened, and
@@ -591,7 +645,7 @@ class Generation:
         because `max_input_tokens` is the window minus that and the reserve.
         """
         spec = self.spec
-        if spec.engine != registry.ENGINE_MAIN or self.retried_max_tokens is not None:
+        if spec.engine not in registry.LLM_ENGINES or self.retried_max_tokens is not None:
             return None
         window = int(spec.context_window or 0)
         bounded = spec.bounded_input_tokens
@@ -614,11 +668,13 @@ class Generation:
 
         Output: the deltas this server received and counted. Input: the exact
         `/tokenize` count `llm._fit` took for this very call when it took one
-        (main engine), else the planner's estimate. `source` says the counts
-        are ours, and the ledger meta carries it (CONTRACT §8.3)."""
+        (the main and the second answer model), else the planner's estimate.
+        Output includes reasoning deltas: thinking is generated output.
+        `source` says the counts are ours, and the ledger meta carries it
+        (CONTRACT §8.3)."""
         spec = self.spec
         prompt: Optional[int] = None
-        if spec.engine == registry.ENGINE_MAIN:
+        if spec.engine in registry.LLM_ENGINES:
             try:
                 from .. import context
 
@@ -656,13 +712,19 @@ class Generation:
                 reset_applied()
         stream: Any = None
         spec = self.spec
-        tracked = contextlib.nullcontext()
+        tracked: Any = contextlib.nullcontext()
         if spec.engine == registry.ENGINE_MAIN:
             threshold = int(getattr(settings, "admission_long_threshold_tokens", 131_072) or 131_072)
             tracked = capacity.PublicMainGeneration(
                 possibly_long_prompt=int(spec.bounded_input_tokens or 0) > threshold,
                 long_lived=spec.gate_engine in capacity.MAIN_GATES,
             )
+        elif spec.engine == registry.ENGINE_ALT:
+            # The second answer model (docs/ALT-MODEL.md §2): set HERE, in the
+            # producer task, for every model call of this attempt — the tool
+            # rounds and the server tools' own calls included. Entered inside
+            # the `try`, so an engine that is gone is this attempt's error.
+            tracked = _second_model(spec)
         try:
             with tracked:
                 max_tokens: Optional[int] = None
@@ -1076,11 +1138,38 @@ async def run_to_completion(
 
 
 def _default_guard(spec: GenerationSpec) -> Any:
+    """`MainGuard` reads the main engine's controller, so only the main
+    model gets it; the second answer model (no controller) and the sidecars
+    get the sidecar guard."""
     from . import liveness
 
     if spec.engine == registry.ENGINE_MAIN:
         return liveness.MainGuard()
     return liveness.SidecarGuard(None)
+
+
+def _alt_level(spec: GenerationSpec) -> str:
+    """The second answer model's thinking level for `spec` (`off` for a
+    stored spec that carries none)."""
+    return llm.normalize_alt_effort(spec.reasoning_effort)
+
+
+def _thinks(spec: GenerationSpec) -> bool:
+    """Is this a call that thinks — the second answer model at a level other
+    than `off`? Never the main model on `/v1`."""
+    return spec.engine == registry.ENGINE_ALT and _alt_level(spec) != registry.REASONING_OFF
+
+
+@contextlib.contextmanager
+def _second_model(spec: GenerationSpec):
+    """`llm.use_alt_main(level)` for one producer task, or the retry-safe
+    `model_unavailable` when the deployment no longer runs the second model
+    (a stored background spec that outlived ALT_MAIN_BASE_URL): never an
+    answer from the first model in its place."""
+    if not llm.alt_main_configured():
+        raise errors.model_unavailable(retry_after=UNAVAILABLE_RETRY_AFTER)
+    with llm.use_alt_main(_alt_level(spec)):
+        yield
 
 
 def attempt_failure(generation: Any) -> Optional[errors.ApiError]:

@@ -22,6 +22,14 @@ export interface ChatRequestBody {
   mode?: string;
   model?: string;
   effort?: string;
+  /**
+   * docs/ALT-MODEL.md §3.2: the public id of the model that answers. Sent
+   * only for a model other than the server's default, so a turn on the
+   * default model stays today's request. Forwarded only when well-formed.
+   */
+  answer_model?: string;
+  /** §3.2: that model's thinking level (`off`, `low`, …). Same rule. */
+  reasoning_effort?: string;
   agent?: boolean;
   /** V8: an uploaded PDF (base64) + its filename. */
   pdf?: string;
@@ -139,6 +147,10 @@ export interface OrchestratorChatRequest {
   mode?: string;
   model?: string;
   effort?: string;
+  /** ALT-MODEL §3.2 — see ChatRequestBody.answer_model. */
+  answer_model?: string;
+  /** ALT-MODEL §3.2 — see ChatRequestBody.reasoning_effort. */
+  reasoning_effort?: string;
   agent?: boolean;
   pdf?: string;
   pdf_filename?: string;
@@ -167,6 +179,18 @@ export interface OrchestratorChatRequest {
 
 /** An artifact id as the orchestrator issues them: 32 lowercase hex. */
 const ARTIFACT_ID_RE = /^[a-f0-9]{32}$/;
+
+/**
+ * A model or thinking-level id as GET /chat/models issues them
+ * (`techsara4-35b`, `xhigh`). The list, the stored prefs and this proxy all
+ * read ids through it, so a value the composer could offer is a value the
+ * proxy forwards.
+ */
+export const PUBLIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+function publicId(value: unknown): string | undefined {
+  return typeof value === 'string' && PUBLIC_ID_RE.test(value) ? value : undefined;
+}
 
 /** A client-minted attachment id (docs/chat-media/CONTRACT.md §3). */
 const ATTACHMENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -415,6 +439,13 @@ export function toOrchestratorChatRequest(
     ...(body.sf_live !== undefined ? { sf_live: body.sf_live } : {}),
     ...(body.model !== undefined ? { model: body.model } : {}),
     ...(body.effort !== undefined ? { effort: body.effort } : {}),
+    // ALT-MODEL §3.2: only when the browser chose a model other than the
+    // default, so every other request keeps its exact key set and an older
+    // orchestrator never sees a field it does not know.
+    ...(publicId(body.answer_model) ? { answer_model: body.answer_model } : {}),
+    ...(publicId(body.reasoning_effort)
+      ? { reasoning_effort: body.reasoning_effort }
+      : {}),
     ...(body.agent !== undefined ? { agent: body.agent } : {}),
     // V8: forward the PDF + filename when present.
     ...(pdf ? { pdf, pdf_filename: body.pdf_filename } : {}),
