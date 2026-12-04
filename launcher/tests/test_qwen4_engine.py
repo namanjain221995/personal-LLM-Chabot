@@ -55,7 +55,7 @@ SHARED_ENGINE_ARGS = [
     "serve", f"/models/repos/{MODEL_DIR}",
     "--served-model-name", "Qwen/Qwen4-35B-A3B-FP8",
     "--max-model-len", "262144", "--max-num-seqs", "16",
-    "--gpu-memory-utilization", "0.15", "--kv-cache-memory-bytes", "2147483648",
+    "--gpu-memory-utilization", "0.20", "--kv-cache-memory-bytes", "2147483648",
     "--kv-cache-dtype", "fp8", "--trust-remote-code", "--gdn-prefill-backend", "flashinfer",
     "--enable-chunked-prefill", "--enable-prefix-caching", "--max-num-batched-tokens", "8192",
     "--tensor-parallel-size", "2", "--pipeline-parallel-size", "1",

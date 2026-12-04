@@ -79,7 +79,7 @@ services:
       --served-model-name ${QWEN4_SERVED_MODEL_NAME:-Qwen/Qwen4-35B-A3B-FP8}
       --max-model-len ${QWEN4_MAX_MODEL_LEN:-262144}
       --max-num-seqs ${QWEN4_MAX_NUM_SEQS:-16}
-      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.15}
+      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.20}
       --kv-cache-memory-bytes ${QWEN4_KV_CACHE_MEMORY_BYTES:-2147483648}
       --kv-cache-dtype fp8
       --trust-remote-code
@@ -210,7 +210,7 @@ services:
       --served-model-name ${QWEN4_SERVED_MODEL_NAME:-Qwen/Qwen4-35B-A3B-FP8}
       --max-model-len ${QWEN4_MAX_MODEL_LEN:-262144}
       --max-num-seqs ${QWEN4_MAX_NUM_SEQS:-16}
-      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.15}
+      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.20}
       --kv-cache-memory-bytes ${QWEN4_KV_CACHE_MEMORY_BYTES:-2147483648}
       --kv-cache-dtype fp8
       --trust-remote-code
