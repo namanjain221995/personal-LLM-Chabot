@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import functools
 import logging
 import math
 import re
@@ -1220,6 +1222,99 @@ async def stream_chat_completion(
 # V2 (V2-DESIGN §3a): model picker + reasoning effort + reasoning stream
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# The second answer model (2026-12-04)
+#
+# One deployment may run a second OpenAI-compatible engine beside the main
+# model (settings.alt_main_*). A chat turn or a /v1 request that CHOSE it runs
+# inside `use_alt_main(level)`; while that is active every call that resolves
+# its target through `resolve_model_choice` goes to the second engine with the
+# second engine's capabilities, and its thinking is set by `level`.
+#
+# A ContextVar, so the choice follows the request into the tasks it starts and
+# never leaks into another request. Nothing here changes a request that did
+# not choose the second model: the variable is None and every function below
+# returns exactly what it always did.
+# ---------------------------------------------------------------------------
+
+#: The thinking levels of the second model, in rising order. `off` is no
+#: thinking at all ("Instant").
+ALT_REASONING_EFFORTS: Tuple[str, ...] = ("off", "low", "high", "xhigh")
+
+_alt_main: ContextVar[Optional[str]] = ContextVar("llm_alt_main", default=None)
+
+
+def alt_main_configured() -> bool:
+    """Whether this deployment has a second answer model at all."""
+    return bool(settings.alt_main_base_url and settings.alt_main_model)
+
+
+def normalize_alt_effort(level: object) -> str:
+    """A caller's thinking level → one of ALT_REASONING_EFFORTS. `none` is
+    the OpenAI spelling of `off`; anything unknown is `off`, the cheap side."""
+    value = str(level or "").strip().lower()
+    if value == "none":
+        return "off"
+    return value if value in ALT_REASONING_EFFORTS else "off"
+
+
+def set_alt_main(reasoning_effort: object = "off") -> Any:
+    """Route this context's answer calls to the second model. Returns the
+    token for `reset_alt_main`. Raises when no second model is configured: a
+    request that chose it must never be answered by the other one silently."""
+    if not alt_main_configured():
+        raise RuntimeError("no second answer model is configured (ALT_MAIN_BASE_URL / ALT_MAIN_MODEL)")
+    return _alt_main.set(normalize_alt_effort(reasoning_effort))
+
+
+def reset_alt_main(token: Any) -> None:
+    _alt_main.reset(token)
+
+
+@contextlib.contextmanager
+def use_alt_main(reasoning_effort: object = "off"):
+    """`with use_alt_main("high"): …` — the block's answer calls go to the
+    second model, thinking at that level."""
+    token = set_alt_main(reasoning_effort)
+    try:
+        yield
+    finally:
+        reset_alt_main(token)
+
+
+def alt_main_active() -> bool:
+    return _alt_main.get() is not None
+
+
+def alt_reasoning_effort() -> Optional[str]:
+    """The active thinking level of the second model, or None when the main
+    model is answering."""
+    return _alt_main.get()
+
+
+def _is_alt_main(base_url: str) -> bool:
+    return bool(settings.alt_main_base_url) and str(base_url or "").rstrip("/") == settings.alt_main_base_url
+
+
+@functools.lru_cache(maxsize=4)
+def _alt_capabilities(model_id: str, context: int, output: int, main: ModelCapabilities) -> ModelCapabilities:
+    return dataclasses.replace(
+        main, model_id=model_id, context_length=int(context), output_limit=int(output), enabled=True
+    )
+
+
+def alt_main_capabilities() -> ModelCapabilities:
+    """The second model's capabilities: the main model's protocol (the same
+    engine family: reasoning field, chat_template_kwargs, vision, tools) with
+    its own name, window and output ceiling."""
+    return _alt_capabilities(
+        settings.alt_main_model,
+        settings.alt_main_context_tokens,
+        settings.alt_main_max_output_tokens,
+        settings.main_capabilities,
+    )
+
+
 def resolve_model_choice(choice: str) -> Tuple[str, str, str]:
     """Resolve a V2 model choice to (base_url, api_key, served model id).
 
@@ -1229,7 +1324,12 @@ def resolve_model_choice(choice: str) -> Tuple[str, str, str]:
     is what it always really meant — the same model with the reasoning
     pass off (`wants_thinking`). A client that still sends the old value
     (a stored preference) is served honestly rather than refused.
+
+    Inside `use_alt_main` (2026-12-04) every choice resolves to the SECOND
+    answer model instead: the request chose it.
     """
+    if _alt_main.get() is not None:
+        return settings.alt_main_base_url, settings.alt_main_api_key, settings.alt_main_model
     return settings.openai_base_url, settings.openai_api_key, settings.llm_model
 
 
@@ -1240,7 +1340,10 @@ def served_model_id(choice: str) -> str:
 
 def capabilities_for_model_choice(choice: str) -> ModelCapabilities:
     """Capabilities for the endpoint selected by a V2 model choice — the
-    main model's, whatever the choice (see resolve_model_choice)."""
+    main model's, whatever the choice (see resolve_model_choice) — or the
+    second answer model's inside `use_alt_main`."""
+    if _alt_main.get() is not None:
+        return alt_main_capabilities()
     return settings.main_capabilities
 
 
@@ -1254,6 +1357,9 @@ class AnswerEngineViolation(RuntimeError):
 def assert_answer_engine(base_url: str) -> None:
     """The guard `stream_chat_events` runs before it opens the answer stream."""
     if _is_primary(base_url):
+        return
+    if _alt_main.get() is not None and _is_alt_main(base_url):
+        # The second answer model, and this request chose it (2026-12-04).
         return
     log.error(
         "llm.answer_engine REFUSED: a user answer would have come from %s, not the main model (CONTRACT v2 §1)",
@@ -1339,6 +1445,14 @@ def reasoning_extra_body(
         return None
     if not capabilities.allows_extra_body("chat_template_kwargs"):
         return None
+    level = _alt_main.get()
+    if level is not None:
+        # The second model thinks at a LEVEL (off / low / high / xhigh), not
+        # on or off. A call that asked for no thinking (a classifier, a Fast
+        # turn) still gets none, whatever the level.
+        if level == "off" or not _thinking_allowed(enabled):
+            return thinking_body(False)
+        return {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": level}}
     return thinking_body(_thinking_allowed(enabled))
 
 
