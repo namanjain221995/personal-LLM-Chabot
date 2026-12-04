@@ -5,6 +5,7 @@ import {
   MODEL_ID,
   EXAMPLE_STATUS,
   OCR_MODEL_ID,
+  SECOND_MODEL_ID,
   VISION_MODEL_ID,
 } from '../samples';
 import { NO_TIMEOUT_LIVE } from './longOutput';
@@ -13,6 +14,10 @@ import { NO_TIMEOUT_LIVE } from './longOutput';
 // combined, `store` opts a request out of being written down, a synchronous
 // request is no longer unsuitable for long work, and a response can be
 // streamed back by id. Built in either state from NO_TIMEOUT_LIVE.
+//
+// 2026-12-04 (CONTRACT §8.1, §8.9): `reasoning`, the thinking levels, and the
+// second answer model on the deployments that run it. Prose and tables only:
+// scripts/docs_examples_run.py keys its specs by fence position on this page.
 
 const INTRO = `
 
@@ -292,11 +297,12 @@ const LATER_THE_FIELDS = `
 | \`stream\` | boolean | Default \`false\`. See [streaming](/docs/streaming). |
 | \`background\` | boolean | Default \`false\`. See [background responses](/docs/background). May be combined with \`stream\`; not with a \`function\` tool. |
 | \`store\` | boolean | Default \`true\`: while the request runs it is written down, so it survives a restart of the service and a broken stream can be [resumed](/docs/timeouts#resuming-a-stream). \`false\` keeps nothing, and the request is then cancelled when its client disconnects and cannot be resumed. |
-| \`text\` | object | Optional. JSON mode, \`${MODEL_ID}\` only: \`{"format": {"type": "json_object"}}\`, or \`{"format": {"type": "json_schema", "name": "…", "schema": {…}, "strict": true}}\`. Decoding is constrained, so the answer is valid JSON (matching \`schema\`); the schema is at most 64 KiB. Any other model is a \`400\`. A JSON-mode response is not resumed after an interruption: it fails with the retry-safe \`model_unavailable\`. Details on [Chat Completions](/docs/chat-completions#json-mode). |
-| \`tools\` | list | Optional. \`${MODEL_ID}\` only; any other model is a \`400\`. \`{"type": "function", "name", "description", "parameters", "strict"}\` for your own functions, returned to you as \`function_call\` output items; \`{"type": "web_search"}\`, \`{"type": "web_fetch"}\` or \`{"type": "deep_research"}\` for tools the server runs. Not together with \`text.format\`. See [tool calling](/docs/tools). |
+| \`text\` | object | Optional. JSON mode, \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only: \`{"format": {"type": "json_object"}}\`, or \`{"format": {"type": "json_schema", "name": "…", "schema": {…}, "strict": true}}\`. Decoding is constrained, so the answer is valid JSON (matching \`schema\`); the schema is at most 64 KiB. Any other model is a \`400\`. A JSON-mode response is not resumed after an interruption: it fails with the retry-safe \`model_unavailable\`. Details on [Chat Completions](/docs/chat-completions#json-mode). |
+| \`tools\` | list | Optional. \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only; any other model is a \`400\`. \`{"type": "function", "name", "description", "parameters", "strict"}\` for your own functions, returned to you as \`function_call\` output items; \`{"type": "web_search"}\`, \`{"type": "web_fetch"}\` or \`{"type": "deep_research"}\` for tools the server runs. Not together with \`text.format\`. See [tool calling](/docs/tools). |
 | \`tool_choice\` | string or object | Optional, with \`tools\`: \`"auto"\` (the default), \`"none"\`, \`"required"\`, \`{"type": "function", "name": "…"}\` or \`{"type": "web_search"}\`. |
 | \`parallel_tool_calls\` | boolean | Optional, with \`tools\`. Passed to the model as sent. |
-| \`max_output_tokens\` | integer | Optional, at least 1, at most the model's ceiling — 1,000,000 on \`${MODEL_ID}\`. Clamped to what your prompt leaves in the window; see below. |
+| \`reasoning\` | object | Optional. \`{"effort": "…"}\`, the thinking level: \`off\` (the default; \`none\` is the same), \`low\`, \`high\` or \`xhigh\` — only a level the model lists in its \`reasoning_efforts\`; any other is a \`400\` naming \`reasoning.effort\`. \`${MODEL_ID}\` takes \`off\` or \`none\` alone. Any other key, such as \`summary\`, is a \`400\` naming it. See [thinking levels](#thinking-levels). |
+| \`max_output_tokens\` | integer | Optional, at least 1, at most the model's ceiling — 1,000,000 on \`${MODEL_ID}\`. Clamped to what your prompt leaves in the window; see below. With a thinking level it bounds thinking and answer together. |
 | \`temperature\` | number | Optional, \`0.0\` to \`2.0\`. Defaults to \`0.2\`, which is what the chat application asks for — except on \`${OCR_MODEL_ID}\`, where it defaults to \`0.0\`. |
 | \`metadata\` | object of strings | Optional. At most 16 keys; keys ≤ 64 characters, values ≤ 512 characters; strings only. |
 
@@ -312,7 +318,8 @@ const LATER_MAX_OUTPUT_TOKENS_PRECISELY = `
 ### \`max_output_tokens\`, precisely
 
 * Send nothing: you get the platform default of **8,192**, clamped to the
-  model's ceiling if that is lower.
+  model's ceiling if that is lower — or, when you ask for a
+  [thinking level](#thinking-levels), the model's whole ceiling.
 * Send a value above the model's ceiling — 1,000,000 on \`${MODEL_ID}\`,
   24,576 on \`${VISION_MODEL_ID}\`, 8,192 on \`${OCR_MODEL_ID}\` — or above your
   project's own ceiling: a \`400\`. That value could never be honoured.
@@ -328,6 +335,51 @@ waits for it: there is no wall clock, and a synchronous call sends a byte every
 15 seconds while it runs. Set your client's timeouts as
 [timeouts](/docs/timeouts) describes. [Long outputs](/docs/long-output) has the
 numbers.
+`;
+const LATER_THINKING_LEVELS = `
+### Thinking levels
+
+\`reasoning\` asks the model to think before it answers:
+\`"reasoning": {"effort": "high"}\` here, \`"reasoning_effort": "high"\` on
+[Chat Completions](/docs/chat-completions). Without it — or with \`off\`,
+\`none\`, \`null\` or \`{}\` — the model answers at once, and the request runs
+exactly as it did before thinking levels existed.
+
+| Level | What it asks for |
+| --- | --- |
+| \`off\` | No thinking. The default; \`none\` is the same. |
+| \`low\` | A little thinking. |
+| \`high\` | More. |
+| \`xhigh\` | The most, for hard problems. |
+
+**Each model lists the levels it takes**, in \`reasoning_efforts\` on
+[\`GET /v1/models\`](/docs/models). \`${SECOND_MODEL_ID}\` — a model that exists
+only on the deployments that run it — lists all four. Every other chat model
+lists \`off\` alone, \`${MODEL_ID}\` included, so it takes \`off\` or \`none\`
+and nothing else. A level the model does not list is a
+\`400 invalid_request_error\` naming \`reasoning.effort\` (\`reasoning_effort\`
+on Chat Completions): refused before anything runs, never quietly downgraded.
+
+**The thinking is not returned.** No event, no output item, nothing in the
+text: you get the answer. A stream carries no event for the thinking — only
+the heartbeats that keep it open while the model is quiet — and its first text
+delta is the answer.
+
+**It is counted.** Thinking is generated output, so its tokens are in
+\`usage.output_tokens\` (\`completion_tokens\` on Chat Completions). An answer
+that thought costs more output tokens than its text suggests.
+
+**\`max_output_tokens\` bounds thinking and answer together.** With a level
+and no \`max_output_tokens\`, the budget is the model's whole ceiling — 32,768
+on \`${SECOND_MODEL_ID}\` — instead of 8,192, because a \`high\` or \`xhigh\`
+thought routinely outgrows 8,192. A budget you set is used as it is: if the
+thinking spends all of it, the response ends with no text and
+\`incomplete_details\` \`{"reason": "max_output_tokens"}\` (\`finish_reason\`
+\`length\` on Chat Completions). Leave room for the answer, or leave the
+field out.
+
+With [tools](/docs/tools), every model call of the request is made on the same
+model at the same level, and the thinking counts as output there too.
 `;
 const LATER_THE_RESPONSE = `
 ## The response
@@ -426,7 +478,7 @@ a second answer your user sees.
 /** The page before (`noTimeout: false`) or after the no-timeout release. */
 export function responsesPage({ noTimeout }: { noTimeout: boolean }): DocPage {
   const sections = noTimeout
-    ? [INTRO, LATER_CREATE_A_RESPONSE, LATER_THE_FIELDS, S_MESSAGES, S_A_PARAMETER_WE_CANNOT_HONOUR_IS_REJECTED, LATER_MAX_OUTPUT_TOKENS_PRECISELY, LATER_THE_RESPONSE, LATER_READ_ONE_BACK, S_CANCEL_ONE, LATER_SAFE_RETRIES]
+    ? [INTRO, LATER_CREATE_A_RESPONSE, LATER_THE_FIELDS, S_MESSAGES, S_A_PARAMETER_WE_CANNOT_HONOUR_IS_REJECTED, LATER_MAX_OUTPUT_TOKENS_PRECISELY, LATER_THINKING_LEVELS, LATER_THE_RESPONSE, LATER_READ_ONE_BACK, S_CANCEL_ONE, LATER_SAFE_RETRIES]
     : [INTRO, S_CREATE_A_RESPONSE, S_THE_FIELDS, S_MESSAGES, S_A_PARAMETER_WE_CANNOT_HONOUR_IS_REJECTED, S_MAX_OUTPUT_TOKENS_PRECISELY, S_THE_RESPONSE, S_READ_ONE_BACK, S_CANCEL_ONE, S_SAFE_RETRIES];
   return {
     slug: 'responses',

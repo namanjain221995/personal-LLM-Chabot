@@ -48,6 +48,19 @@ export const MODEL_IDS = [
 ] as const;
 
 /**
+ * THE SECOND ANSWER MODEL (2026-12-04, CONTRACT §8.9): the one model that can
+ * think on this API. Deliberately NOT in MODEL_IDS, which are the six fixed
+ * ids of the registry (PUBLIC_MODEL_IDS, CONTRACT §15). This one's id is a
+ * setting, and the model exists only where the deployment runs its
+ * engine (ALT_MAIN_BASE_URL and ALT_MAIN_MODEL set) and is `404
+ * model_not_found` everywhere else, so no page may present it as always there
+ * and no sample sends it: a reader copying a sample must get a request that
+ * works on every deployment. tests/docs-site.test.tsx holds this to
+ * registry.py's TECHSARA4_35B.
+ */
+export const SECOND_MODEL_ID = 'techsara4-35b';
+
+/**
  * WHETHER A /v1 GENERATION CAN OUTLIVE THE CHAT APP'S WALL CLOCK — the second
  * honesty switch, after EXAMPLES_EXECUTED.
  *

@@ -1,11 +1,13 @@
 import type { DocPage } from '../types';
-import { API_BASE_URL, MODEL_ID, EXAMPLE_STATUS, EXAMPLE_RESPONSE_ID } from '../samples';
+import { API_BASE_URL, MODEL_ID, EXAMPLE_STATUS, EXAMPLE_RESPONSE_ID, SECOND_MODEL_ID } from '../samples';
 
 // 2026-11-20: tool calling is live on /v1 (CONTRACT §8.8). This page replaced
 // "Tool calling is not available". Everything it states is in §8.8 or §10.2;
 // tests/docs-site.test.tsx holds the page to the registry, which advertises
-// `tools` on the main model only, and scripts/docs_examples_run.py holds one
-// execution spec per fenced block below, in this order.
+// `tools` on the two answer models only — the second of them since 2026-12-04
+// (CONTRACT §8.9), and only on the deployments that run it — and
+// scripts/docs_examples_run.py holds one execution spec per fenced block below,
+// in this order. The samples keep using MODEL_ID: every deployment has it.
 
 export const tools: DocPage = {
   slug: 'tools',
@@ -19,9 +21,12 @@ export const tools: DocPage = {
 ## What there is
 
 Tool calling works on \`POST /v1/responses\` and \`POST /v1/chat/completions\`,
-on \`${MODEL_ID}\` only. \`GET /v1/models\` says so: its \`capabilities.tools\`
-is \`true\`, and \`false\` on every other model. Sending \`tools\` to any other
-model is a \`400\` naming \`tools\`.
+on \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only — the second answer model,
+which exists only on the deployments that run it. \`GET /v1/models\` says so:
+\`capabilities.tools\` is \`true\` on those two, and \`false\` on every other
+model. Sending \`tools\` to any other model is a \`400\` naming \`tools\`. The
+examples below use \`${MODEL_ID}\`, which every deployment has; on
+\`${SECOND_MODEL_ID}\` they work unchanged.
 
 There are two kinds of tool:
 
@@ -482,6 +487,11 @@ runs** per model call. The last permitted model call may not call a tool, so a
 request always ends in an answer. \`usage\` sums every model call of the
 request, including the ones deep research makes. While a server tool runs, a
 stream carries heartbeats only.
+
+**With a thinking level.** On \`${SECOND_MODEL_ID}\` a request may also carry a
+[thinking level](/docs/responses#thinking-levels). Every model call of the
+request is then made on that model at that level, and the thinking counts as
+output — in the bounds above and in \`usage\`.
 
 **Not with JSON mode.** \`tools\` together with \`text.format\` (Responses) or
 \`response_format\` (Chat Completions) is a \`400\` naming the JSON-mode field.

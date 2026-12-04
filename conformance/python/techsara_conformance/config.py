@@ -16,8 +16,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional
 
-#: The six public ids of CONTRACT-3 §15. Overridable per deployment because a
-#: deployment may legitimately not configure one (§15 "declared when").
+#: The six public ids of CONTRACT-3 §15, and the second answer model's (§8.9,
+#: 2026-12-04). Overridable per deployment because a deployment may legitimately
+#: not configure one (§15 "declared when").
+#:
+#: `alt` is the second answer model. Unlike the six it exists ONLY on the
+#: deployments that run its engine (ALT_MAIN_BASE_URL and ALT_MAIN_MODEL set),
+#: and its id is a setting there (ALT_MAIN_PUBLIC_ID; TECHSARA_ALT_MODEL here).
+#: No test requires it to be listed: a test that reads it does so only when
+#: GET /v1/models lists it, so the suite stays valid against a deployment
+#: without it.
 DEFAULT_MODELS = {
     "chat": "techsara-35b",
     "vision": "techsara-8b-vision",
@@ -25,6 +33,7 @@ DEFAULT_MODELS = {
     "embed": "techsara-embed",
     "rerank": "techsara-rerank",
     "whisper": "techsara-whisper",
+    "alt": "techsara4-35b",
 }
 
 

@@ -37,7 +37,22 @@ const MODELS = {
   'techsara-rerank': { kind: 'rerank', endpoints: ['/v1/rerank'], context_window: 4096, max_input_tokens: 4096, max_output_tokens: null, default_max_output_tokens: null, limits: { max_documents: 100 } },
   'techsara-whisper': { kind: 'transcription', endpoints: ['/v1/audio/transcriptions'], context_window: null, max_input_tokens: null, max_output_tokens: null, default_max_output_tokens: null, limits: {} },
 };
-const modelWire = (mid) => ({ id: mid, object: 'model', owned_by: 'techsara', status: 'available', ...MODELS[mid] });
+// 2026-12-04 (§8.9): the second answer model, as a deployment that runs it
+// lists it — right after techsara-35b — so the "when listed" branches run.
+const ALT = 'techsara4-35b';
+MODELS[ALT] = { kind: 'chat', endpoints: CHAT_ENDPOINTS, context_window: 262_144, max_input_tokens: 261_376, max_output_tokens: 32_768, default_max_output_tokens: 8192, limits: { max_images_per_request: 16 } };
+const MODEL_ORDER = ['techsara-35b', ALT, ...Object.keys(MODELS).filter((mid) => mid !== 'techsara-35b' && mid !== ALT)];
+/** The §15 capability flags and §8.9 thinking levels, derived as registry.to_wire does. */
+const capabilities = (mid, kind) => ({
+  chat: kind === 'chat', streaming: kind === 'chat', vision: kind === 'chat', tools: mid === 'techsara-35b' || mid === ALT,
+  embeddings: kind === 'embedding', rerank: kind === 'rerank', audio_transcription: kind === 'transcription',
+  ocr: mid === 'techsara-ocr', background: kind === 'chat',
+});
+const modelWire = (mid) => ({
+  id: mid, object: 'model', owned_by: 'techsara', status: 'available', ...MODELS[mid],
+  capabilities: capabilities(mid, MODELS[mid].kind),
+  reasoning_efforts: MODELS[mid].kind !== 'chat' ? null : mid === ALT ? ['off', 'low', 'high', 'xhigh'] : ['off'],
+});
 
 /** The colour of the first pixel of a PNG data URL (the suite's solid-colour images). */
 function pngColour(dataUrl) {
@@ -170,7 +185,7 @@ export function startDesignStub({ streamMode = 'helper' } = {}) {
         }
       }
       if (m === 'GET' && p === '/v1/models') {
-        return json(res, 200, { object: 'list', data: Object.keys(MODELS).map(modelWire) });
+        return json(res, 200, { object: 'list', data: MODEL_ORDER.map(modelWire) });
       }
       if (m === 'GET' && (match = /^\/v1\/models\/([^/]+)$/.exec(p))) {
         if (!MODELS[match[1]]) return error(res, 404, 'model_not_found', 'model');

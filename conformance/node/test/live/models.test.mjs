@@ -7,6 +7,10 @@ import { itPlanned } from '../../lib/features.mjs';
 import { assertEnvelope, assertNoInternalNames, rejection } from '../../lib/assertions.mjs';
 
 const SIX = ['techsara-35b', 'techsara-8b-vision', 'techsara-ocr', 'techsara-embed', 'techsara-rerank', 'techsara-whisper'];
+/** CONTRACT-3 §15's public id rule; the generation number arrived 2026-12-04 (`techsara4-35b`, §8.9). */
+const PUBLIC_ID = /^techsara[0-9]*-[a-z0-9]+(-[a-z0-9]+)*$/;
+/** §8.9: the thinking levels, in the order a model lists them. */
+const ALL_LEVELS = ['off', 'low', 'high', 'xhigh'];
 
 describe('Models', { skip: liveSkipReason }, () => {
   it('models.list returns a list of model objects that includes the chat model', async () => {
@@ -26,7 +30,7 @@ describe('Models', { skip: liveSkipReason }, () => {
     const res = await raw('GET', '/models');
     assert.equal(res.status, 200);
     assertNoInternalNames(res.text, 'GET /v1/models');
-    for (const m of res.json.data) assert.match(m.id, /^techsara-[a-z0-9-]+$/);
+    for (const m of res.json.data) assert.match(m.id, PUBLIC_ID);
   });
 
   it('models.retrieve returns the chat model by id', async () => {
@@ -81,6 +85,35 @@ describe('Models', { skip: liveSkipReason }, () => {
       const m = await client.models.retrieve(id);
       assert.equal(m.kind, kind, `${id}.kind`);
       assert.ok(Array.isArray(m.endpoints) && m.endpoints.some((e) => e.includes(endpoint)), `${id}.endpoints ${JSON.stringify(m.endpoints)}`);
+    }
+  });
+
+  itPlanned('tool-calling', 'capabilities.tools is true on the chat model and, when listed, the second answer model, and false on every other model', async () => {
+    // §15: the two answer models only (§8.8, §8.9). The second exists only where
+    // the deployment runs it; without it the set below simply never matches.
+    const res = await raw('GET', '/models');
+    assert.equal(res.status, 200, res.text);
+    const answerModels = new Set([env.chatModel, env.altModel]);
+    for (const m of res.json.data) {
+      assert.equal(typeof m.capabilities?.tools, 'boolean', `${m.id}.capabilities.tools ${JSON.stringify(m.capabilities)}`);
+      assert.equal(m.capabilities.tools, answerModels.has(m.id), `${m.id}.capabilities.tools`);
+    }
+  });
+
+  itPlanned('reasoning-effort', 'every model object states its thinking levels, and the second answer model, when listed, all four, right after the chat model', async () => {
+    const res = await raw('GET', '/models');
+    assert.equal(res.status, 200, res.text);
+    const ids = res.json.data.map((m) => m.id);
+    for (const m of res.json.data) {
+      assert.ok('reasoning_efforts' in m, `${m.id}: reasoning_efforts missing (null is allowed, absent is not)`);
+      if (m.kind !== 'chat') {
+        assert.equal(m.reasoning_efforts, null, `${m.id}: a ${m.kind} model is not a chat model`);
+        continue;
+      }
+      assert.deepEqual(m.reasoning_efforts, m.id === env.altModel ? ALL_LEVELS : ['off'], `${m.id}.reasoning_efforts`);
+    }
+    if (ids.includes(env.altModel)) {
+      assert.equal(ids.indexOf(env.altModel), ids.indexOf(env.chatModel) + 1, `listed after ${env.chatModel}: ${ids.join(', ')}`);
     }
   });
 

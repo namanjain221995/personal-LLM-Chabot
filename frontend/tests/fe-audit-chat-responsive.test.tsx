@@ -11,7 +11,8 @@ import { renderToString } from 'react-dom/server';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ConversationMenu } from '@/components/ConversationMenu';
-import { ModelPicker, menuShiftIntoViewport } from '@/components/ModelPicker';
+import { EffortPicker, menuShiftIntoViewport } from '@/components/ModelPicker';
+import { FALLBACK_CATALOG } from '@/lib/chatModels';
 import { Sidebar } from '@/components/Sidebar';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AcceptInviteForm } from '@/components/auth/AcceptInviteForm';
@@ -123,7 +124,9 @@ describe('the effort menu stays inside the viewport', () => {
           toJSON: () => ({}),
         } as DOMRect;
       });
-    render(<ModelPicker model="smart" effort="fast" onChange={noop} />);
+    // The effort control as the composer shows it with no model list (today's
+    // Fast / Think / Max), now one of the two composer pills (ALT-MODEL §5).
+    render(<EffortPicker model={FALLBACK_CATALOG.models[0]} effortId="fast" onSelect={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Effort: Fast' }));
     const menu = screen.getByRole('menu', { name: 'Effort' });
     expect(menu.style.transform).toBe('translateX(53px)');

@@ -154,8 +154,9 @@ def _reasoning_description(field: str) -> str:
         "is never returned; its tokens are in "
         "`usage.output_tokens` and count against `max_output_tokens`, which bounds "
         "thinking and answer TOGETHER (omitted, a thinking request gets the model's "
-        "whole `max_output_tokens` instead of the default). A thinking response is "
-        "not resumed after an interruption: it fails with the retry-safe "
+        "whole `max_output_tokens` instead of the default). A response from a model "
+        "that thinks at levels is not resumed after an interruption, at any level: "
+        "cut after its first answer text it fails with the retry-safe "
         "`model_unavailable`."
     )
 

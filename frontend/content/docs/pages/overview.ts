@@ -22,7 +22,8 @@ answer back — synchronously, as a stream, or as a background job that calls a
 webhook when it finishes — and turn text into embeddings, rank documents
 against a query, read text out of images and transcribe speech.
 
-It is a small API on purpose. Six models, one generation endpoint, a
+It is a small API on purpose. Six models (seven where a deployment also runs
+the second answer model), one generation endpoint, a
 compatibility endpoint for clients you already have, one endpoint each for
 embeddings, reranking and transcription, and the reading surfaces you need to
 run them in production.

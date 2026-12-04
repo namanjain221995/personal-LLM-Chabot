@@ -54,6 +54,7 @@ import { fetchDocumentText, fetchUploadProfile } from '@/lib/previewData';
 import { summaryFromProfile } from '@/lib/myfiles';
 import { AgentTimeline } from './AgentTimeline';
 import { ActivityPanel } from './ActivityPanel';
+import { AnswerModelLabel } from './AnswerModelLabel';
 import { countSources, ResearchPanel } from './ResearchPanel';
 import { Markdown } from './Markdown';
 import { PastedChip } from './PastedChip';
@@ -1706,6 +1707,8 @@ function MessageRowImpl({
                   Sources
                 </button>
               )}
+              {/* ALT-MODEL §5: which model wrote this, from the stored meta. */}
+              <AnswerModelLabel meta={message.meta} />
             </div>
           )}
 

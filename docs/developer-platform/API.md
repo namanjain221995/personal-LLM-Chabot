@@ -415,7 +415,7 @@ Accepted fields, and nothing else (any other top-level field is
 | `temperature` | `temperature` |
 | `stream_options` | only `include_usage` is accepted |
 | `response_format` | `text.format` (`json_schema`'s nested object flattened); refusals name `response_format` |
-| `chat_template_kwargs` | nothing: accepted only as `{"enable_thinking": false}`, which every request runs with unless `reasoning_effort` asks for thinking (both together: 400 `param: reasoning_effort`) |
+| `chat_template_kwargs` | nothing: accepted only as `{"enable_thinking": false}`, which every request runs with unless `reasoning_effort` asks for thinking (`false` together with a level other than `off`/`none`: 400 `param: reasoning_effort`) |
 | `tools`, `tool_choice`, `parallel_tool_calls` | the same fields (a function's nested `function` object flattened); `tool` messages and assistant `tool_calls` become `function_call_output` / `function_call` input items (CONTRACT §8.8) |
 | `reasoning_effort` | `reasoning.effort`; refusals name `reasoning_effort` (CONTRACT §8.9) |
 

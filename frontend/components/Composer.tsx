@@ -56,7 +56,7 @@ import {
   shiftSpan,
   type DraftSpan,
 } from '@/lib/voice';
-import { ModelPicker } from './ModelPicker';
+import { ComposerModelControls } from './ModelPicker';
 import { QuotedContext } from './QuotedContext';
 import { useToast } from './Providers';
 import {
@@ -1524,13 +1524,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
                   Escalation stays visible through the step timeline and the
                   status line, so it is automatic, not hidden. */}
 
-              <span className="ml-auto flex items-center gap-1.5">
-                <ModelPicker
-                  model={prefs.model}
-                  effort={prefs.effort}
-                  onChange={(model, effort) =>
-                    onPrefsChange({ ...prefs, model, effort })
-                  }
+              <span className="ml-auto flex min-w-0 items-center gap-1.5">
+                {/* Model (when the server offers more than one) and thinking
+                    effort, both from GET /chat/models (docs/ALT-MODEL.md §5).
+                    `model: 'smart'` is the legacy ModelChoice field, which a
+                    pick has always reset (there is one "smart" path); it is not
+                    the answer model, which travels as `answerModel`. */}
+                <ComposerModelControls
+                  prefs={prefs}
+                  onPrefsChange={(next) => onPrefsChange({ ...next, model: 'smart' })}
                 />
                 {/* Dictation. Between the effort picker and the send button
                     (owner request 2026-09-07 — it used to lead the group),

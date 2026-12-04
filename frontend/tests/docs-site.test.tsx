@@ -71,6 +71,7 @@ import {
   OCR_MODEL_ID,
   OVERVIEW_SLUG,
   RERANK_MODEL_ID,
+  SECOND_MODEL_ID,
   VISION_MODEL_ID,
   WALL_CLOCK_PENDING_NOTE,
   WHISPER_MODEL_ID,
@@ -189,8 +190,14 @@ const NO_TIMEOUT_ENTRY = '2026-09-13 — no timeouts, resumable streams, and gen
  * that counted headings from the top counts past it.
  */
 const TOOLS_ENTRY = '2026-11-20 — tool calling: your own functions, and web search, page reading and deep research';
+/**
+ * The changelog heading of thinking levels and the second answer model
+ * (2026-12-04, CONTRACT §8.9). Release pages only, newest first, above tool
+ * calling.
+ */
+const ALT_MODEL_ENTRY = '2026-12-04 — thinking levels, and a second answer model on the deployments that run it';
 /** How many changelog entries the release site lists above the no-timeout one. */
-const AFTER_RELEASE = 1;
+const AFTER_RELEASE = 2;
 
 // -------------------------------------------------------------- tailwind --
 
@@ -490,45 +497,62 @@ describe('the documented API surface', () => {
     expect(invented).toEqual([]);
 
     // The registry may declare fewer ids than the contract while its wave is
-    // landing, never an id the contract and these pages do not know.
-    const registryIds = [...REGISTRY_PY.matchAll(/"(techsara-[a-z0-9-]+)"/g)].map((m) => m[1]);
+    // landing, never an id the contract and these pages do not know. Since
+    // 2026-12-04 an id may carry a generation number (`techsara4-35b`, CONTRACT
+    // §15's id rule), so the scan reads that form too: the only such id is the
+    // second answer model's, which §15 lists in a row of its own and the pages
+    // know as SECOND_MODEL_ID.
+    const registryIds = [...REGISTRY_PY.matchAll(/"(techsara[0-9]*-[a-z0-9-]+)"/g)].map((m) => m[1]);
     expect(registryIds).toContain(MODEL_ID);
-    for (const id of registryIds) expect(MODEL_IDS as readonly string[]).toContain(id);
+    expect(REGISTRY_PY).toContain(`TECHSARA4_35B = "${SECOND_MODEL_ID}"`);
+    expect(CONTRACT).toContain(`| \`${SECOND_MODEL_ID}\` (\`ALT_MAIN_PUBLIC_ID\`, §8.9) | \`alt\` |`);
+    const known = [...MODEL_IDS, SECOND_MODEL_ID] as readonly string[];
+    for (const id of registryIds) expect(known).toContain(id);
   });
 
-  it('offers tool calling on the main model only, because the registry says so', () => {
+  it('offers tool calling on the two answer models only, because the registry says so', () => {
     // The registry is the authority (CONTRACT §15). Until 2026-11-20 every
     // builder passed `tools=False` and the page said tool calling was not
     // available. Since tool calling (CONTRACT §8.8) the main model's flag is
-    // driven by PUBLIC_API_TOOLS_ENABLED and every other builder still passes
-    // `tools=False`. If a second model ever gets tools, or the main model
-    // loses its switch, this fails first — the moment to rewrite the pages.
+    // driven by PUBLIC_API_TOOLS_ENABLED, and since 2026-12-04 (§8.9) the second
+    // answer model's builder reads the same switch; every other builder still
+    // passes `tools=False`. If a third model ever gets tools, or either answer
+    // model loses its switch, this fails first — the moment to rewrite the pages.
+    const SWITCH = 'bool(getattr(settings, "public_api_tools_enabled", True))';
     const assignments = [...REGISTRY_PY.matchAll(/^\s+tools=(.+),$/gm)];
     const driven = assignments.filter((m) => m[1] !== 'False');
-    expect(driven.map((m) => m[1])).toEqual([
-      'bool(getattr(settings, "public_api_tools_enabled", True))',
-    ]);
-    expect(assignments.length).toBeGreaterThanOrEqual(MODEL_IDS.length);
-    // ... and that one assignment is inside the techsara-35b builder.
+    expect(driven.map((m) => m[1])).toEqual([SWITCH, SWITCH]);
+    expect(assignments.length).toBeGreaterThanOrEqual(MODEL_IDS.length + 1);
+    // ... one inside the techsara-35b builder, the other inside the second
+    // answer model's, and none anywhere else.
     const mainStart = REGISTRY_PY.indexOf('id=TECHSARA_35B,');
     const mainEnd = REGISTRY_PY.indexOf('PublicModel(', mainStart);
+    const altStart = REGISTRY_PY.indexOf('def _build_alt(');
+    const altEnd = REGISTRY_PY.indexOf('\ndef ', altStart + 1);
     expect(mainStart).toBeGreaterThanOrEqual(0);
-    expect(driven[0].index!).toBeGreaterThan(mainStart);
-    expect(mainEnd === -1 || driven[0].index! < mainEnd).toBe(true);
+    expect(altStart).toBeGreaterThanOrEqual(0);
+    expect(REGISTRY_PY.slice(altStart, altEnd === -1 ? undefined : altEnd)).toContain('id=alt_public_id(),');
+    const within = (start: number, end: number, at: number) => at > start && (end === -1 || at < end);
+    const homes = driven.map((m) =>
+      within(mainStart, mainEnd, m.index!) ? 'main' : within(altStart, altEnd, m.index!) ? 'alt' : 'elsewhere',
+    );
+    expect(homes).toEqual(['main', 'alt']);
     expect(REGISTRY_PY).not.toMatch(/\btools\s*(?::\s*bool\s*)?=\s*True\b/);
     expect(CONTRACT.replace(/\s+/g, ' ')).toContain(
-      '`tools` is true on `techsara-35b` when `PUBLIC_API_TOOLS_ENABLED` is on (§8.8) and false for every other model.',
+      '`tools` is true on `techsara-35b` and `techsara4-35b` when `PUBLIC_API_TOOLS_ENABLED` is on (§8.8) and false for every other model.',
     );
 
     const tools = findDocPage('tools');
     expect(tools).toBeDefined();
-    expect(tools!.body).toContain(`on \`${MODEL_ID}\` only`);
+    expect(tools!.body).toContain(`on \`${MODEL_ID}\` and \`${SECOND_MODEL_ID}\` only`);
+    // ... and never as if every deployment had the second one.
+    expect(tools!.body.replace(/\s+/g, ' ')).toContain('which exists only on the deployments that run it');
     for (const type of ['function', 'web_search', 'web_fetch', 'deep_research']) {
       expect(tools!.body).toContain(`\`${type}\``);
     }
 
     // No page still says the opposite, and every documented model object
-    // carries `tools: true` exactly when it is the main model.
+    // carries `tools: true` exactly when it is one of the two answer models.
     for (const page of DOC_PAGES) {
       expect(page.body, page.slug).not.toMatch(/Tool calling is not (?:available|offered)|\*\*No tools\.\*\*/);
       const models: { id?: unknown; capabilities?: { tools?: unknown } }[] = [];
@@ -545,7 +569,9 @@ describe('the documented API surface', () => {
       }
       for (const model of models) {
         if (model.capabilities && 'tools' in model.capabilities) {
-          expect(model.capabilities.tools, `${page.slug}: ${String(model.id)}`).toBe(model.id === MODEL_ID);
+          expect(model.capabilities.tools, `${page.slug}: ${String(model.id)}`).toBe(
+            model.id === MODEL_ID || model.id === SECOND_MODEL_ID,
+          );
         }
       }
     }
@@ -1232,7 +1258,8 @@ describe('the unlimited API (owner decision, 2026-09-13)', () => {
     const headings = docHeadingsOf(changelog).map((heading) => heading.text);
     // Newest first: the all-models entry of the same day came after it, and
     // the no-timeout entry after that once it is live — and, on the release
-    // site, the later entries above it (AFTER_RELEASE: tool calling, 2026-11-20).
+    // site, the later entries above it (AFTER_RELEASE: thinking levels,
+    // 2026-12-04, and tool calling, 2026-11-20).
     const offset = LIVE ? 1 + AFTER_RELEASE : 0;
     expect(headings[offset]).toBe(ALL_MODELS_ENTRY);
     expect(headings[offset + 1]).toBe('2026-09-13 — usage limits removed');
@@ -1360,9 +1387,27 @@ describe('every model on the API (owner request, 2026-09-13)', () => {
         capabilities: { tools: unknown };
         endpoints: string[];
         limits: Record<string, number | undefined>;
+        reasoning_efforts: unknown;
       }[];
     };
     expect(catalogue.data.map((model) => model.id)).toEqual([...MODEL_IDS]);
+
+    // Field for field what registry.to_wire renders (the page says so), which
+    // since 2026-12-04 includes `reasoning_efforts` (CONTRACT §8.9): `["off"]`
+    // on a chat model that does not think on this API — all three chat models
+    // of the six — and `null` on a model that is not a chat model (the
+    // contract says "writes no text"; to_wire's test is the kind).
+    const toWire = REGISTRY_PY.slice(REGISTRY_PY.indexOf('def to_wire('), REGISTRY_PY.indexOf('\n\n\n', REGISTRY_PY.indexOf('def to_wire(')));
+    const wireKeys = [...toWire.matchAll(/^ {12}"([a-z_]+)":/gm)].map((m) => m[1]);
+    expect(wireKeys).toContain('reasoning_efforts');
+    expect(toWire).toContain('"reasoning_efforts": list(self.reasoning_efforts) if self.kind == KIND_CHAT else None,');
+    expect(CONTRACT.replace(/\s+/g, ' ')).toContain(
+      '`["off"]` for a model that does not think on this API (`techsara-35b`, `techsara-8b-vision`, `techsara-ocr`)',
+    );
+    for (const model of catalogue.data) {
+      expect(Object.keys(model).sort(), model.id).toEqual([...wireKeys].sort());
+      expect(model.reasoning_efforts, model.id).toEqual(model.kind === 'chat' ? ['off'] : null);
+    }
 
     const registryPy = repoFile('orchestrator', 'app', 'publicapi', 'registry.py');
     const registryDefault = (name: string): number => {
@@ -1422,6 +1467,91 @@ describe('every model on the API (owner request, 2026-09-13)', () => {
 
   it('lists all six models on the release models page, with the ceilings CONTRACT §12.2 publishes', () => {
     expectCatalogueMatches(releasePage('models').body, 'contract');
+  });
+
+  it('describes the second answer model as one only some deployments run, with the ceilings CONTRACT §12.2 publishes', () => {
+    // CONTRACT §8.9: it exists only when the deployment runs its engine, and is
+    // otherwise absent from GET /v1/models and 404 everywhere. The catalogue
+    // sample is the six (asserted above); the second model has its own section,
+    // held here to its §12.2 row and to the registry's defaults.
+    const ceilings = contractSection('### 12.2 Technical ceilings', '### 12.3');
+    const row = new RegExp(
+      `^\\| \`${SECOND_MODEL_ID}\` \\(when configured, §8\\.9\\) \\| chat \\| ([^|]+) \\| ([^|]+) \\| ([^|]+) \\| ([^|]+) \\| ([^|]+) \\|$`,
+      'm',
+    ).exec(ceilings);
+    expect(row, `${SECOND_MODEL_ID} in CONTRACT §12.2`).not.toBeNull();
+    const [, context, input, output, defaultOutput, other] = row!.map((cell) => cell.trim());
+    expect(REGISTRY_PY).toContain(`setting_int("ALT_MAIN_CONTEXT_TOKENS", ${context.replace(/,/g, '_')})`);
+    expect(REGISTRY_PY).toContain(`setting_int("ALT_MAIN_MAX_OUTPUT_TOKENS", ${output.replace(/,/g, '_')})`);
+    expect(defaultOutput).toBe('8,192; the ceiling with a thinking level');
+    expect(other).toContain('≤ 16 images per request');
+
+    const page = releasePage('models').body;
+    const start = page.indexOf(`\n### ${SECOND_MODEL_ID}\n`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const next = page.slice(start + 1).search(/\n##+ /);
+    const section = page.slice(start, next === -1 ? undefined : start + 1 + next);
+    expect(section).toContain('**Only on the deployments that run it.**');
+    expect(section).toContain('`404 model_not_found` everywhere');
+    expect(section).toContain(`| Context window | ${context} tokens`);
+    expect(section).toContain(`| Input | ${input} tokens |`);
+    expect(section).toContain(`| Output | up to ${output} tokens; 8,192 when you do not ask`);
+    expect(section).toContain(`all ${output} when you ask for a thinking level`);
+    expect(section).toContain('| Images | up to 16 per request');
+    expect(section).toContain('`["off", "low", "high", "xhigh"]`');
+    const glance = sectionOf(page, 'The models at a glance');
+    expect(glance).toContain(`| \`${SECOND_MODEL_ID}\` | chat | **Only on the deployments that run it.**`);
+
+    // Nowhere on the site is it presented as always there: every page that
+    // names it says, on that page, that only some deployments run it, and no
+    // sample sends it (the model-id test above refuses one).
+    for (const doc of DOC_PAGES) {
+      if (!doc.body.includes(SECOND_MODEL_ID)) continue;
+      expect(doc.body.replace(/\s+/g, ' '), doc.slug).toMatch(/[Oo]nly (?:on )?the deployments that run it|on the deployments that run it|where the deployment runs it/);
+    }
+  });
+
+  it('documents the thinking levels as CONTRACT §8.9 states them, on both endpoints', () => {
+    const contract = contractSection('### 8.9 Thinking levels and the second answer model', '### 8.3').replace(/\s+/g, ' ');
+    // The facts the pages repeat, read from the contract so a change there fails here.
+    expect(contract).toContain('`off` (default) or `none` (the same), `low`, `high`, `xhigh`');
+    expect(contract).toContain('`param: reasoning.effort` (Responses) or `reasoning_effort` (Chat)');
+    expect(contract).toContain('refused, never downgraded');
+    expect(contract).toContain('The thinking text is **never returned**');
+    expect(contract).toContain('`usage.output_tokens` (Chat: `completion_tokens`)');
+    expect(contract).toContain('**thinking and answer together**');
+    expect(contract).toContain("the model's whole `max_output_tokens` (32,768 on `techsara4-35b`) instead of the 8,192 default");
+
+    const responses = releasePage('responses').body;
+    const fields = responses.slice(responses.indexOf('### The fields'), responses.indexOf('\n## ', responses.indexOf('### The fields')));
+    const reasoningRow = fields.split('\n').find((line) => line.startsWith('| `reasoning` |'));
+    expect(reasoningRow).toBeDefined();
+    for (const fact of ['`off`', '`none`', '`low`', '`high`', '`xhigh`', '`reasoning_efforts`', '`400` naming `reasoning.effort`', `\`${MODEL_ID}\` takes \`off\` or \`none\` alone`]) {
+      expect(reasoningRow, fact).toContain(fact);
+    }
+    const start = responses.indexOf('\n### Thinking levels\n');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const levels = responses.slice(start, responses.indexOf('\n## ', start)).replace(/\s+/g, ' ');
+    expect(levels).toContain('`400 invalid_request_error` naming `reasoning.effort` (`reasoning_effort` on Chat Completions)');
+    expect(levels).toContain('never quietly downgraded');
+    expect(levels).toContain('**The thinking is not returned.**');
+    expect(levels).toContain('`usage.output_tokens` (`completion_tokens` on Chat Completions)');
+    expect(levels).toContain('**`max_output_tokens` bounds thinking and answer together.**');
+    expect(levels).toContain(`the model's whole ceiling — 32,768 on \`${SECOND_MODEL_ID}\` — instead of 8,192`);
+    expect(levels).toContain('`incomplete_details` `{"reason": "max_output_tokens"}`');
+    expect(levels).toContain(`\`${SECOND_MODEL_ID}\` — a model that exists only on the deployments that run it`);
+
+    const chat = releasePage('chat-completions').body;
+    const chatRow = chat.split('\n').find((line) => line.startsWith('| `reasoning_effort` |'));
+    expect(chatRow).toBeDefined();
+    for (const fact of ['`off`', '`none`', '`low`', '`high`', '`xhigh`', '`reasoning_efforts`', '`400` naming `reasoning_effort`', '`completion_tokens`']) {
+      expect(chatRow, fact).toContain(fact);
+    }
+    const kwargs = chat.split('\n').find((line) => line.startsWith('| `chat_template_kwargs` |'))!;
+    expect(kwargs).toContain('unless `reasoning_effort` asks for thinking');
+    expect(contractSection('### 8.2 `POST /v1/chat/completions`', '### 8.8').replace(/\s+/g, ' ')).toContain(
+      '`false` beside a `reasoning_effort` other than `off`/`none` is `400 param: reasoning_effort`',
+    );
   });
 
   it('names no internal checkpoint, engine, host or port on any page', () => {
@@ -2159,8 +2289,9 @@ describe('the no-timeout release (2026-09-13)', () => {
   it('records the release as the newest changelog entry of its day once it is live, with the client settings in it', () => {
     const changelog = releasePage('changelog').body;
     const headings = docHeadingsOf(changelog).map((heading) => heading.text);
-    // Newest first: tool calling (2026-11-20) is the only later entry.
-    expect(headings.slice(0, AFTER_RELEASE)).toEqual([TOOLS_ENTRY]);
+    // Newest first: thinking levels (2026-12-04) and tool calling (2026-11-20)
+    // are the later entries.
+    expect(headings.slice(0, AFTER_RELEASE)).toEqual([ALT_MODEL_ENTRY, TOOLS_ENTRY]);
     expect(headings[AFTER_RELEASE]).toBe(NO_TIMEOUT_ENTRY);
     expect(headings[AFTER_RELEASE + 1]).toBe(ALL_MODELS_ENTRY);
     const entry = oneLine(sectionOf(changelog, NO_TIMEOUT_ENTRY));

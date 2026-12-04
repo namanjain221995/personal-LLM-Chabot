@@ -16,6 +16,41 @@ const INTRO = `
 Dates are the date of the change in this repository. Anything that alters
 behaviour on \`/v1\` appears here.
 `;
+// 2026-12-04 (CONTRACT §8.9, the repository CHANGELOG entry of that day):
+// listed with the release pages only, newest first, like tool calling below.
+const S_2026_12_04_THINKING_AND_THE_SECOND_MODEL = `
+## 2026-12-04 — thinking levels, and a second answer model on the deployments that run it
+
+* **\`techsara4-35b\`, a second answer model — only on the deployments that
+  run it.** Where it runs, \`GET /v1/models\` lists it right after
+  \`techsara-35b\`: chat, streaming, background, \`store\`, images (up to 16),
+  JSON mode and tools, a 262,144-token window and a 32,768-token output
+  ceiling. Elsewhere it is listed nowhere and a request naming it is
+  \`404 model_not_found\`. See the [model reference](/docs/models#techsara4-35b).
+* **\`reasoning_efforts\` on every model object**: \`["off"]\`, or
+  \`["off", "low", "high", "xhigh"]\` on \`techsara4-35b\`; \`null\` on a model
+  that is not a chat model.
+* **A new optional request field**: \`reasoning: {"effort": …}\` on
+  \`/v1/responses\`, \`reasoning_effort\` on \`/v1/chat/completions\`. \`off\`
+  (the default) or \`none\`, \`low\`, \`high\`, \`xhigh\`. A level the model
+  does not list is a \`400\` naming the field; \`techsara-35b\` takes
+  \`off\`/\`none\` only. See [thinking levels](/docs/responses#thinking-levels).
+* **The thinking is never returned, and it is counted**: its tokens are in
+  \`usage.output_tokens\`, and \`max_output_tokens\` bounds thinking and answer
+  together. A thinking request that names no budget gets the model's whole
+  output ceiling.
+* **Tools on both answer models.** Function tools and the three server tools
+  work on \`techsara4-35b\` too, every round on the same model at the same
+  level. See [tool calling](/docs/tools).
+* **\`techsara4-35b\` is never continued** after an interruption: a run cut
+  after the first token of its answer fails with the retry-safe
+  \`model_unavailable\`. It has its own capacity queue, four generations at a
+  time.
+* **What did not change**: a request that names no level, on any model, runs
+  exactly as before. \`chat_template_kwargs: {"enable_thinking": false}\` is
+  still accepted; beside a level other than \`off\` it is a \`400\` naming
+  \`reasoning_effort\`.
+`;
 // 2026-11-20 (CONTRACT §8.8): listed with the release pages only, newest first.
 const S_2026_11_20_TOOL_CALLING = `
 ## 2026-11-20 — tool calling: your own functions, and web search, page reading and deep research
@@ -279,7 +314,7 @@ export function changelogPage({
   deploysHeld?: boolean;
 }): DocPage {
   const sections = noTimeout
-    ? [INTRO, S_2026_11_20_TOOL_CALLING, laterPre0(deploysHeld), S_2026_09_13_EVERY_MODEL_ON_THE_API_AND_ANSWERS_UP_TO_1_000_00, S_2026_09_13_USAGE_LIMITS_REMOVED, S_2026_09_13_THE_FIRST_END_TO_END_RUN_OF_THE_EXAMPLES, S_2026_09_13_DOCUMENTATION, S_EARLIER_THE_PLATFORM_BEING_BUILT, S_HOW_TO_WATCH_FOR_CHANGES]
+    ? [INTRO, S_2026_12_04_THINKING_AND_THE_SECOND_MODEL, S_2026_11_20_TOOL_CALLING, laterPre0(deploysHeld), S_2026_09_13_EVERY_MODEL_ON_THE_API_AND_ANSWERS_UP_TO_1_000_00, S_2026_09_13_USAGE_LIMITS_REMOVED, S_2026_09_13_THE_FIRST_END_TO_END_RUN_OF_THE_EXAMPLES, S_2026_09_13_DOCUMENTATION, S_EARLIER_THE_PLATFORM_BEING_BUILT, S_HOW_TO_WATCH_FOR_CHANGES]
     : [INTRO, S_2026_09_13_EVERY_MODEL_ON_THE_API_AND_ANSWERS_UP_TO_1_000_00, S_2026_09_13_USAGE_LIMITS_REMOVED, S_2026_09_13_THE_FIRST_END_TO_END_RUN_OF_THE_EXAMPLES, S_2026_09_13_DOCUMENTATION, S_EARLIER_THE_PLATFORM_BEING_BUILT, S_HOW_TO_WATCH_FOR_CHANGES];
   return {
     slug: 'changelog',

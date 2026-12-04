@@ -30,8 +30,7 @@ answer came from the one main model with thinking off.
 - A request that names no level, on any model, sends its engine exactly what
   it did before. The internal checkpoint name is never shown.
 - CONTRACT §8.9 (new), §8.1, §8.2, §8.8, §11, §12.2-§12.4, §15, API.md §16,
-  OpenAPI; `tests/test_publicapi_alt_model.py`. The `/docs` pages are not
-  updated yet.
+  OpenAPI and the `/docs` pages; `tests/test_publicapi_alt_model.py`.
 
 ## `/v1` tool calling: your own functions, plus web search, page reading and deep research run by the server (2026-11-20)
 

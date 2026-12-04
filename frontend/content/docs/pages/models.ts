@@ -6,6 +6,7 @@ import {
   MODEL_ID,
   OCR_MODEL_ID,
   RERANK_MODEL_ID,
+  SECOND_MODEL_ID,
   VISION_MODEL_ID,
   WHISPER_MODEL_ID,
 } from '../samples';
@@ -22,11 +23,17 @@ import { NO_TIMEOUT_LIVE } from './longOutput';
 // documents, audio of any length up to 89 MiB a request — and a capacity queue
 // no longer refuses. Built in either state from NO_TIMEOUT_LIVE.
 
+// 2026-12-04 (CONTRACT §8.9): a second answer model, SECOND_MODEL_ID, that
+// exists ONLY on the deployments that run its engine, and `reasoning_efforts`
+// on every model object. The catalogue sample stays the six models every
+// deployment declares; the second one is described in its own section, in
+// the contract's words, and never shown as if every deployment had it.
+
 const INTRO = `
 
 `;
 const S_THE_SIX_MODELS_AT_A_GLANCE = `
-## The six models at a glance
+## The models at a glance
 
 | Model | Kind | For | Endpoints |
 | --- | --- | --- | --- |
@@ -36,6 +43,14 @@ const S_THE_SIX_MODELS_AT_A_GLANCE = `
 | \`${EMBED_MODEL_ID}\` | embedding | Vectors for search and clustering. | [\`/v1/embeddings\`](/docs/embeddings) |
 | \`${RERANK_MODEL_ID}\` | rerank | Scores documents against a query. | [\`/v1/rerank\`](/docs/rerank) |
 | \`${WHISPER_MODEL_ID}\` | transcription | Speech to text. | [\`/v1/audio/transcriptions\`](/docs/audio-transcriptions) |
+| \`${SECOND_MODEL_ID}\` | chat | **Only on the deployments that run it.** A second answer model that can think before it answers. | [\`/v1/responses\`](/docs/responses), [\`/v1/chat/completions\`](/docs/chat-completions) |
+
+The first six are TechSara's standing catalogue, and a deployment lists the
+ones whose engines it runs — see
+[which models exist](#which-models-exist-and-who-decides). The seventh,
+\`${SECOND_MODEL_ID}\`, is an addition that only some deployments run: where it
+is not run it is not listed and is \`404 model_not_found\` everywhere — see
+[its section](#${SECOND_MODEL_ID}).
 
 Sending a model to an endpoint its kind does not serve is a \`400\` with
 \`param\` \`model\` — for example "The model \`${EMBED_MODEL_ID}\` does not
@@ -57,10 +72,51 @@ hours to do it. Because input and output share the window, a large
 \`max_output_tokens\` is **clamped** to what your prompt leaves, and the
 response tells you the value it applied. Read
 [long outputs](/docs/long-output) before asking for more than a few thousand
-tokens. It answers directly, with no separate reasoning phase on this API.
-It is also the one model that takes \`tools\`: your own functions, and web
+tokens. It answers directly, with no separate reasoning phase on this API:
+its \`reasoning_efforts\` is \`["off"]\`, so a thinking level other than
+\`off\` is a \`400\`. It takes \`tools\` — your own functions, and web
 search, page reading and deep research run by the server — see
 [tool calling](/docs/tools).
+`;
+const S_SECOND_MODEL_ID = `
+### ${SECOND_MODEL_ID}
+
+**Only on the deployments that run it.** A deployment offers this model when
+its operator runs the engine behind it. Where that is not the case it is absent
+from \`GET /v1/models\` and \`404 model_not_found\` everywhere, exactly like a
+model your key may not use. Where it is, the list carries it right after
+\`${MODEL_ID}\`. Check the list before you send it.
+
+| Ceiling | Value |
+| --- | --- |
+| Context window | 262,144 tokens, shared by input and output |
+| Input | 261,376 tokens |
+| Output | up to 32,768 tokens; 8,192 when you do not ask — or all 32,768 when you ask for a thinking level and name no budget |
+| Images | up to 16 per request, as \`data:\` URLs |
+| Thinking levels | \`reasoning_efforts\` is \`["off", "low", "high", "xhigh"]\` |
+
+It is the one model on this API that **thinks** when you ask it to:
+\`"reasoning": {"effort": "high"}\` on [Responses](/docs/responses), or
+\`"reasoning_effort": "high"\` on [Chat Completions](/docs/chat-completions).
+Without a level it answers at once, like every other model. The thinking text
+is never returned, and its tokens are counted as output — see
+[thinking levels](/docs/responses#thinking-levels).
+
+Otherwise it works as \`${MODEL_ID}\` does: streaming, background, \`store\`,
+images, JSON mode and [tools](/docs/tools) — every model call of a tool loop
+on this model, at the level you asked for. Two things differ:
+
+* **It is never continued.** A run interrupted — a restart of the service, an
+  engine recovery — after the first token of its answer fails with the
+  retry-safe \`model_unavailable\` rather than resuming mid-answer, at every
+  level; retry it. A stored run interrupted before any answer text starts
+  again from the beginning by itself.
+* **It has its own capacity queue**, four generations at a time, which waits
+  and never refuses — see
+  [rate limits](/docs/rate-limits#capacity-queues-per-engine).
+
+Like every ceiling here, these are this deployment's defaults: read them from
+\`GET /v1/models\`.
 `;
 const S_VISION_MODEL_ID = `
 ### ${VISION_MODEL_ID}
@@ -112,10 +168,18 @@ const S_THE_CAPABILITY_FLAGS = `
 | \`embeddings\` | The model serves [\`/v1/embeddings\`](/docs/embeddings). |
 | \`rerank\` | The model serves [\`/v1/rerank\`](/docs/rerank). |
 | \`audio_transcription\` | The model serves [\`/v1/audio/transcriptions\`](/docs/audio-transcriptions). |
-| \`tools\` | The model takes \`tools\` — your own functions, and web search, page reading and deep research run by the server. \`true\` on \`${MODEL_ID}\` only. See [tool calling](/docs/tools). |
+| \`tools\` | The model takes \`tools\` — your own functions, and web search, page reading and deep research run by the server. \`true\` on \`${MODEL_ID}\` and, on the deployments that run it, \`${SECOND_MODEL_ID}\`; \`false\` on every other model. See [tool calling](/docs/tools). |
 
 \`endpoints\` lists the paths a model serves, and \`limits\` carries the
-per-request limits that are not token counts. Write your client to ignore a
+per-request limits that are not token counts.
+
+\`reasoning_efforts\` lists the thinking levels a chat model takes in
+\`reasoning.effort\` (Responses) or \`reasoning_effort\` (Chat Completions):
+\`["off"]\` on a model that does not think on this API, and
+\`["off", "low", "high", "xhigh"]\` on \`${SECOND_MODEL_ID}\`. It is \`null\` on
+a model that is not a chat model — embeddings, reranking and speech to text. A
+level the model does not list is a \`400\`
+naming the field — see [thinking levels](/docs/responses#thinking-levels). Write your client to ignore a
 flag or a limit it does not recognise: new ones are additive.
 `;
 const S_WHICH_MODELS_EXIST_AND_WHO_DECIDES = `
@@ -180,7 +244,8 @@ curl ${API_BASE_URL}/models \\
       "max_input_tokens": 999232,
       "max_output_tokens": 1000000,
       "default_max_output_tokens": 8192,
-      "limits": { "max_images_per_request": 16 }
+      "limits": { "max_images_per_request": 16 },
+      "reasoning_efforts": ["off"]
     },
     {
       "id": "${VISION_MODEL_ID}",
@@ -198,7 +263,8 @@ curl ${API_BASE_URL}/models \\
       "max_input_tokens": 24320,
       "max_output_tokens": 24576,
       "default_max_output_tokens": 8192,
-      "limits": { "max_images_per_request": 8 }
+      "limits": { "max_images_per_request": 8 },
+      "reasoning_efforts": ["off"]
     },
     {
       "id": "${OCR_MODEL_ID}",
@@ -216,7 +282,8 @@ curl ${API_BASE_URL}/models \\
       "max_input_tokens": 7936,
       "max_output_tokens": 8192,
       "default_max_output_tokens": 8192,
-      "limits": { "max_images_per_request": 1 }
+      "limits": { "max_images_per_request": 1 },
+      "reasoning_efforts": ["off"]
     },
     {
       "id": "${EMBED_MODEL_ID}",
@@ -234,7 +301,8 @@ curl ${API_BASE_URL}/models \\
       "max_input_tokens": 4096,
       "max_output_tokens": null,
       "default_max_output_tokens": null,
-      "limits": { "max_inputs_per_request": 2048, "embedding_dimensions": 1024 }
+      "limits": { "max_inputs_per_request": 2048, "embedding_dimensions": 1024 },
+      "reasoning_efforts": null
     },
     {
       "id": "${RERANK_MODEL_ID}",
@@ -252,7 +320,8 @@ curl ${API_BASE_URL}/models \\
       "max_input_tokens": 4096,
       "max_output_tokens": null,
       "default_max_output_tokens": null,
-      "limits": { "max_documents_per_request": 1000 }
+      "limits": { "max_documents_per_request": 1000 },
+      "reasoning_efforts": null
     },
     {
       "id": "${WHISPER_MODEL_ID}",
@@ -273,7 +342,8 @@ curl ${API_BASE_URL}/models \\
       "limits": {
         "max_audio_bytes": 93323264,
         "response_formats": ["json", "text", "verbose_json"]
-      }
+      },
+      "reasoning_efforts": null
     }
   ]
 }
@@ -282,7 +352,13 @@ curl ${API_BASE_URL}/models \\
 Each object is exactly what the model registry renders, field for field,
 inside the \`{"object": "list", "data": […]}\` envelope every listing on this
 API uses. A number that does not apply to a model — an output ceiling on a
-model that generates nothing — is \`null\`, never \`0\`.
+model that generates nothing — is \`null\`, never \`0\`, and so is
+\`reasoning_efforts\` on a model that is not a chat model.
+
+This is a deployment that does not run \`${SECOND_MODEL_ID}\`. One that does
+lists it right after \`${MODEL_ID}\`, with \`"tools": true\` and
+\`"reasoning_efforts": ["off", "low", "high", "xhigh"]\` — see
+[its section](#${SECOND_MODEL_ID}).
 
 The numbers above are an **illustration, not a promise**. They are read at
 request time from what this deployment is actually running, and they move
@@ -363,18 +439,19 @@ takes and is never refused — see
 /** The page before (`noTimeout: false`) or after the no-timeout release. */
 export function modelsPage({ noTimeout }: { noTimeout: boolean }): DocPage {
   const sections = noTimeout
-    ? [INTRO, LATER_THE_CATALOGUE, S_THE_SIX_MODELS_AT_A_GLANCE, S_MODEL_ID, S_VISION_MODEL_ID, S_OCR_MODEL_ID, LATER_EMBED_MODEL_ID, LATER_RERANK_MODEL_ID, LATER_WHISPER_MODEL_ID, S_THE_CAPABILITY_FLAGS, S_WHICH_MODELS_EXIST_AND_WHO_DECIDES, S_CHOOSING_A_MODEL_IN_A_REQUEST, LATER_LIMITS_ATTACHED_TO_A_MODEL]
+    ? [INTRO, LATER_THE_CATALOGUE, S_THE_SIX_MODELS_AT_A_GLANCE, S_MODEL_ID, S_SECOND_MODEL_ID, S_VISION_MODEL_ID, S_OCR_MODEL_ID, LATER_EMBED_MODEL_ID, LATER_RERANK_MODEL_ID, LATER_WHISPER_MODEL_ID, S_THE_CAPABILITY_FLAGS, S_WHICH_MODELS_EXIST_AND_WHO_DECIDES, S_CHOOSING_A_MODEL_IN_A_REQUEST, LATER_LIMITS_ATTACHED_TO_A_MODEL]
     // The sidecar facts (2,048 inputs, 1,000 documents, audio of any length,
     // capacity queues that wait) shipped before the rest of the no-timeout
     // release (2026-09-14), and the catalogue sample must match what the
     // registry reports today, so today's page already uses those sections.
-    : [INTRO, LATER_THE_CATALOGUE, S_THE_SIX_MODELS_AT_A_GLANCE, S_MODEL_ID, S_VISION_MODEL_ID, S_OCR_MODEL_ID, LATER_EMBED_MODEL_ID, LATER_RERANK_MODEL_ID, LATER_WHISPER_MODEL_ID, S_THE_CAPABILITY_FLAGS, S_WHICH_MODELS_EXIST_AND_WHO_DECIDES, S_CHOOSING_A_MODEL_IN_A_REQUEST, LATER_LIMITS_ATTACHED_TO_A_MODEL];
+    : [INTRO, LATER_THE_CATALOGUE, S_THE_SIX_MODELS_AT_A_GLANCE, S_MODEL_ID, S_SECOND_MODEL_ID, S_VISION_MODEL_ID, S_OCR_MODEL_ID, LATER_EMBED_MODEL_ID, LATER_RERANK_MODEL_ID, LATER_WHISPER_MODEL_ID, S_THE_CAPABILITY_FLAGS, S_WHICH_MODELS_EXIST_AND_WHO_DECIDES, S_CHOOSING_A_MODEL_IN_A_REQUEST, LATER_LIMITS_ATTACHED_TO_A_MODEL];
   return {
     slug: 'models',
     title: 'Model reference',
     summary:
       'Six public models — chat, vision, OCR, embeddings, reranking and speech ' +
-      'to text — what each accepts, and why you should read its limits from the API.',
+      'to text — and, on the deployments that run it, a second answer model that ' +
+      'can think: what each accepts, and why you should read its limits from the API.',
     section: 'API reference',
     examples: EXAMPLE_STATUS,
     body: sections

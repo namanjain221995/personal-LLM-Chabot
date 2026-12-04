@@ -530,6 +530,13 @@ export interface Meta {
   model?: string;
   /** V2 §2: reasoning effort used. */
   effort?: string;
+  /**
+   * docs/ALT-MODEL.md §3.2: the public id of the model that wrote this
+   * answer, written by the server. Read only to say which model answered.
+   */
+  answer_model?: string;
+  /** §3.2: that model's thinking level, on a model other than the default. */
+  reasoning_effort?: string;
   /** V2 §3b: agent plan steps (final statuses). */
   steps?: AgentStep[];
   /** V2 §4d: full reasoning text, stored client-side for history. */

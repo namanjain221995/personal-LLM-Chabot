@@ -53,6 +53,8 @@ CONFORMANCE_BUILT_FEATURES=embeddings,rerank npm test
 | `uploads-chunked` | `/v1/uploads` create, parts, complete, and a resume read from a fresh client | `files.read`, `files.write` | Files API design |
 | `file-input` | `input_file { file_id }` on `/v1/responses` | `files.write`, `responses.write` | Files API design |
 | `no-usage-limits` | no `RateLimit` or `RateLimit-Policy` headers | `models.read` | §12.1 |
+| `tool-calling` | tools on `techsara-35b` (and the second answer model where the deployment runs it); `capabilities.tools` true on those two only | `responses.write` | §8.8, §8.9, §15 |
+| `reasoning-effort` | `reasoning_efforts` on every model object: `["off"]`, the four levels on the second answer model when listed (right after `techsara-35b`), `null` on a model that is not a chat model | `models.read` | §8.9, §15 |
 
 ## Commands
 
@@ -134,6 +136,7 @@ npm test
 | `TECHSARA_API_KEY_NARROW` | none | A key holding only `models.read`. If unset, the two scope tests are skipped. |
 | `TECHSARA_ENV_FILE` | none | A `KEY=value` file (the output of step 2). Variables already set in the environment win. |
 | `TECHSARA_CHAT_MODEL` | `techsara-35b` | The model used by the generating tests. |
+| `TECHSARA_ALT_MODEL` | `techsara4-35b` | The second answer model's id (CONTRACT-3 §8.9). It exists only on the deployments that run it; the model tests read it only when `GET /v1/models` lists it. |
 | `CONFORMANCE_MIN_INTERVAL_MS` | `1100` | The minimum gap between two API requests across the whole run (see "Load" below). Set it to `0` on a stack without limits. |
 | `CONFORMANCE_BUILT_FEATURES` | empty | Comma-separated feature ids to treat as built. |
 | `CONFORMANCE_OUTPUT_CEILING` | `1000000` | The deployment's `PUBLIC_API_MAX_OUTPUT_TOKENS`. `techsara-35b` must advertise min(this, its context window). |

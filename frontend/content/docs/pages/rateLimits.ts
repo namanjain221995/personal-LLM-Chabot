@@ -1,5 +1,5 @@
 import type { DocPage } from '../types';
-import { EXAMPLE_STATUS } from '../samples';
+import { EXAMPLE_STATUS, SECOND_MODEL_ID } from '../samples';
 
 // 2026-09-13, owner decision (explicit and final): the public API has NO
 // request, token, daily, monthly or concurrency limits. This page used to be
@@ -211,6 +211,7 @@ engine pass through a small queue of their own:
 | Model | Public requests at once | While it waits |
 | --- | --- | --- |
 | \`techsara-35b\` | Six everyday generations, of the ten the engine serves side by side — the other four are kept for chat; answers planned above 8,192 tokens two at a time, and very long generations (prompt plus \`max_output_tokens\` over about 131,000 tokens) one at a time | \`response.queued\` and heartbeats, \`: queued\` comments, or spaces |
+| \`${SECOND_MODEL_ID}\` | Only on the deployments that run it: 4, on an engine of its own, and it does not step aside for chat | The same |
 | \`techsara-8b-vision\` | 4, and a bounded share of the engine's memory | The same |
 | \`techsara-ocr\` | 2, stepping aside briefly while someone is chatting | The same |
 | \`techsara-embed\` | 2, and a bounded share of the engine's memory | Spaces, until the vectors are ready |

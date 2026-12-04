@@ -174,6 +174,10 @@ function mockStream(body: ChatRequestBody): Response {
     mode: body.mode ?? fixture.meta.mode ?? 'salesforce',
     model: MOCK_MODEL_IDS[model],
     effort: body.effort ?? fixture.meta.effort ?? 'medium',
+    // ALT-MODEL §3.2: the server stores which model answered; the mock says
+    // what it was asked for, so the answer's model label can be seen locally.
+    ...(body.answer_model ? { answer_model: body.answer_model } : {}),
+    ...(body.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {}),
   };
 
   let cancelled = false;

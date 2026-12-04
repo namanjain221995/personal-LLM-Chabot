@@ -1,5 +1,5 @@
 import type { DocPage } from '../types';
-import { API_BASE_URL, MODEL_ID, EXAMPLE_STATUS } from '../samples';
+import { API_BASE_URL, MODEL_ID, EXAMPLE_STATUS, SECOND_MODEL_ID } from '../samples';
 
 export const migration: DocPage = {
   slug: 'migration',
@@ -26,11 +26,13 @@ Then run it and read the \`400\`s. They are the list of things to remove.
 | What you may be doing | Here |
 | --- | --- |
 | Sending \`top_p\`, \`n\`, \`seed\`, \`logit_bias\`, \`presence_penalty\`… | Rejected with \`400\` and the field in \`param\`. Remove them. |
-| Sending \`tools\`, \`tool_choice\`, \`parallel_tool_calls\` | Accepted on \`${MODEL_ID}\`: function tools come back as \`tool_calls\` for you to run, and \`web_search\`, \`web_fetch\` and \`deep_research\` are run by the server. Not with \`response_format\`. See [tool calling](/docs/tools). |
+| Sending \`tools\`, \`tool_choice\`, \`parallel_tool_calls\` | Accepted on \`${MODEL_ID}\`, and on \`${SECOND_MODEL_ID}\` where the deployment runs it: function tools come back as \`tool_calls\` for you to run, and \`web_search\`, \`web_fetch\` and \`deep_research\` are run by the server. Not with \`response_format\`. See [tool calling](/docs/tools). |
 | Sending the legacy \`functions\` / \`function_call\` | Rejected. Use \`tools\`. |
+| Sending \`reasoning_effort\` | Accepted: \`off\` (the default) or \`none\`, \`low\`, \`high\`, \`xhigh\` — but only a level the model lists in \`reasoning_efforts\`. Only \`${SECOND_MODEL_ID}\`, on the deployments that run it, lists more than \`off\`; \`"reasoning_effort": "high"\` to \`${MODEL_ID}\` is a \`400\`, never a quiet downgrade. See [thinking levels](/docs/responses#thinking-levels). |
+| Expecting the thinking text back | It is never returned. Its tokens are in \`completion_tokens\`, and \`max_tokens\` bounds thinking and answer together. |
 | Sending image parts in \`content\` | Accepted on the vision models as \`data:\` URLs only; an image *link* is rejected. See [images](/docs/images). |
 | Sending audio parts in \`content\` | Rejected. Use [\`/v1/audio/transcriptions\`](/docs/audio-transcriptions). |
-| Expecting several models | Six, with TechSara ids — see the [model reference](/docs/models); a model your key may not use is \`404\`. |
+| Expecting several models | Six, with TechSara ids, and a seventh, \`${SECOND_MODEL_ID}\`, on the deployments that run it — see the [model reference](/docs/models); a model your key may not use, or this deployment does not run, is \`404\`. |
 | Sending \`max_completion_tokens\` | Accepted, as an alias of \`max_tokens\`; both at once is a \`400\`. |
 | Expecting \`usage\` to be \`0\` when unmeasured | It is \`null\`. Never treat \`null\` as zero. |
 | Relying on assistants, threads or files | None of those exist on this platform. [Embeddings](/docs/embeddings) do. |
@@ -64,6 +66,7 @@ for code you already have. The move is small:
 | \`choices[0].message.content\` | \`output[0].content[0].text\` |
 | \`{"type": "function", "function": {…}}\` in \`tools\` | \`{"type": "function", "name", "description", "parameters"}\` — the same fields, not nested |
 | \`message.tool_calls\`, then \`tool\` messages | \`function_call\` output items, sent back with \`function_call_output\` items in \`input\` |
+| \`reasoning_effort\` | \`reasoning: {"effort": …}\` |
 | \`data:\` chunks, then \`[DONE]\` | named lifecycle events, ending at \`response.completed\` |
 | — | \`background: true\`, with a webhook when it finishes |
 
@@ -76,7 +79,9 @@ anything this platform adds later will live.
   against.
 * **Additive changes can happen inside \`/v1\`** — a new optional field, a new
   event name, a new model id, a new endpoint (2026-09-13 added three endpoints,
-  five model ids and two response fields this way). Write clients that ignore fields and events they
+  five model ids and two response fields this way; 2026-12-04 a model id that
+  only some deployments run, a field on every model object and one request
+  field per generating endpoint). Write clients that ignore fields and events they
   do not recognise, and none of those will reach you.
 * **Behaviour is defined in one place.** Every route, field, error code and
   event on this surface comes from the developer-platform contract in this
