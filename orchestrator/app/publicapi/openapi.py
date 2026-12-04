@@ -129,6 +129,37 @@ def _flagship_ceilings() -> Dict[str, Any]:
     return {}
 
 
+def _answer_models() -> str:
+    """The models JSON mode, tools and thinking levels apply to, for the
+    prose: `techsara-35b`, and the second answer model's id only where this
+    deployment runs it (docs/ALT-MODEL.md §1: unconfigured, it is named
+    nowhere)."""
+    ids = [registry.TECHSARA_35B]
+    try:
+        ids.extend(model.id for model in registry.declared_models() if model.engine == registry.ENGINE_ALT)
+    except Exception:  # noqa: BLE001 - the document must build regardless
+        pass
+    return " and ".join(f"`{model_id}`" for model_id in ids)
+
+
+#: The levels `reasoning.effort` / `reasoning_effort` accept (`null`: absent).
+_REASONING_ENUM: List[Any] = ["off", "none", "low", "high", "xhigh", None]
+
+
+def _reasoning_description(field: str) -> str:
+    return (
+        "Thinking: `off` (the default; `none` is the same), `low`, `high` or `xhigh`. "
+        "A level the model does not list in its `reasoning_efforts` (`GET /v1/models`) "
+        f"is a 400 naming `{field}`; most models list only `off`. The thinking text "
+        "is never returned; its tokens are in "
+        "`usage.output_tokens` and count against `max_output_tokens`, which bounds "
+        "thinking and answer TOGETHER (omitted, a thinking request gets the model's "
+        "whole `max_output_tokens` instead of the default). A thinking response is "
+        "not resumed after an interruption: it fails with the retry-safe "
+        "`model_unavailable`."
+    )
+
+
 def _limits_enforced() -> bool:
     # Read at call time, like the gate (`quotas.limits_enforced`); not
     # imported from there because this module must stay importable without
@@ -1148,7 +1179,7 @@ def _schemas() -> Dict[str, Any]:
                     "type": ["object", "null"],
                     "additionalProperties": False,
                     "description": (
-                        "JSON mode, `techsara-35b` only (any other model is a 400). "
+                        f"JSON mode, {_answer_models()} only (any other model is a 400). "
                         "`format.type` `json_object` or `json_schema` constrains "
                         "decoding, so the answer is valid JSON (matching `schema`). "
                         "A JSON-mode response is not resumed after an interruption: "
@@ -1161,7 +1192,7 @@ def _schemas() -> Dict[str, Any]:
                     "maxItems": 64,
                     "items": {"$ref": "#/components/schemas/Tool"},
                     "description": (
-                        "Tool calling, `techsara-35b` only (any other model is a 400). "
+                        f"Tool calling, {_answer_models()} only (any other model is a 400). "
                         "At most 64 tools. Not together with JSON mode; a `function` "
                         "tool not together with `background`. A response that ends "
                         "with function calls is not durable: it is not resumable and "
@@ -1172,6 +1203,12 @@ def _schemas() -> Dict[str, Any]:
                 "parallel_tool_calls": {
                     "type": ["boolean", "null"],
                     "description": "`false` asks the model for at most one call per turn. Needs `tools`.",
+                },
+                "reasoning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": False,
+                    "description": _reasoning_description("reasoning.effort"),
+                    "properties": {"effort": {"type": ["string", "null"], "enum": _REASONING_ENUM}},
                 },
             },
             "example": {
@@ -1206,6 +1243,7 @@ def _schemas() -> Dict[str, Any]:
                 "max_output_tokens",
                 "default_max_output_tokens",
                 "limits",
+                "reasoning_efforts",
             ],
             "properties": {
                 "id": {"type": "string", "example": model},
@@ -1261,6 +1299,16 @@ def _schemas() -> Dict[str, Any]:
                         "max_audio_bytes": {"type": "integer", "minimum": 1},
                         "response_formats": {"type": "array", "items": {"type": "string"}},
                     },
+                },
+                "reasoning_efforts": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string", "enum": ["off", "low", "high", "xhigh"]},
+                    "description": (
+                        "The thinking levels a request may name for this model "
+                        "(`reasoning.effort` / `reasoning_effort`): `[\"off\"]` for a "
+                        "model that does not think on this API. Null for a model that "
+                        "writes no text."
+                    ),
                 },
             },
         },
@@ -1343,16 +1391,23 @@ def _schemas() -> Dict[str, Any]:
                     "additionalProperties": False,
                     "description": (
                         "Accepted only as `{\"enable_thinking\": false}`, which is how "
-                        "this API always runs; `true` or any other key is a 400."
+                        "this API runs unless `reasoning_effort` asks for thinking; "
+                        "`true` or any other key is a 400, and so is `false` beside a "
+                        "`reasoning_effort` other than `off`."
                     ),
                     "properties": {"enable_thinking": {"type": "boolean", "enum": [False]}},
+                },
+                "reasoning_effort": {
+                    "type": ["string", "null"],
+                    "enum": _REASONING_ENUM,
+                    "description": _reasoning_description("reasoning_effort"),
                 },
                 "tools": {
                     "type": ["array", "null"],
                     "maxItems": 64,
                     "items": {"$ref": "#/components/schemas/ChatTool"},
                     "description": (
-                        "Tool calling, `techsara-35b` only (any other model is a 400). "
+                        f"Tool calling, {_answer_models()} only (any other model is a 400). "
                         "At most 64 tools. Not together with JSON mode; a `function` "
                         "tool not together with `background`. A response that ends "
                         "with function calls is not durable: it is not resumable and "
@@ -1377,7 +1432,7 @@ def _schemas() -> Dict[str, Any]:
             "additionalProperties": False,
             "required": ["type"],
             "description": (
-                "One tool the model may call, `techsara-35b` only. `function` is "
+                f"One tool the model may call, {_answer_models()} only. `function` is "
                 "YOUR function: the call is returned to you and you send its "
                 "result back in the next request. `web_search`, `web_fetch` and "
                 "`deep_research` are run by this server and take no other field: "

@@ -332,6 +332,20 @@ class TextConfig(_Strict):
     format: Optional[TextFormat] = None
 
 
+#: The thinking levels a request may name (2026-12-04, docs/ALT-MODEL.md §4):
+#: `none` is OpenAI's spelling of `off`. Which of them a MODEL takes is its
+#: `reasoning_efforts` (registry), checked by the planner.
+REASONING_EFFORT_VALUES = ("off", "none", "low", "high", "xhigh")
+
+
+class Reasoning(_Strict):
+    """`reasoning` — today only its `effort` (OpenAI's Responses spelling;
+    Chat Completions' `reasoning_effort` is translated into it). Absent, or
+    `null`, is `off`: `/v1` answers without thinking unless asked."""
+
+    effort: Optional[Literal["off", "none", "low", "high", "xhigh"]] = None
+
+
 class InputMessage(_Strict):
     """One turn of the conversation the caller supplies.
 
@@ -610,6 +624,9 @@ class ResponsesRequest(_Strict):
     tools: Optional[List[Tool]] = Field(default=None, max_length=MAX_TOOLS)
     tool_choice: Optional[Union[Literal["auto", "none", "required"], ToolChoice]] = None
     parallel_tool_calls: Optional[StrictBool] = None
+    #: Thinking level (2026-12-04) — see `Reasoning`. The planner refuses a
+    #: level the chosen model does not list.
+    reasoning: Optional[Reasoning] = None
 
     @field_validator("model")
     @classmethod
@@ -790,6 +807,14 @@ class ResponsesRequest(_Strict):
         if self.text is None or self.text.format is None:
             return None
         return self.text.format.engine_response_format()
+
+    def reasoning_effort(self) -> str:
+        """The thinking level asked for, normalised: `off` when none was
+        named, and for `none`."""
+        effort = self.reasoning.effort if self.reasoning is not None else None
+        if effort is None or effort == "none":
+            return "off"
+        return str(effort)
 
     def has_text(self) -> bool:
         """Did the caller send any text at all — instructions included?"""

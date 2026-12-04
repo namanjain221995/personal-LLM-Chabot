@@ -328,7 +328,9 @@ async def plan(
     # `enforce_policy` is a deterministic floor under whatever comes back.
     thinking = False
     use_tools = bool(
-        settings.main_capabilities.supports_tool_calling
+        # The capabilities of the engine that answers this turn: the second
+        # answer model's when the turn chose it (docs/ALT-MODEL.md §3.2).
+        llm.capabilities_for_model_choice("smart").supports_tool_calling
         and settings.salesforce_planner_tool_calling
     )
 

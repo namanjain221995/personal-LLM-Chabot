@@ -170,12 +170,16 @@ async def build_default(
 ) -> BuiltContext:
     """`build` wired to the main model's tokenizer and window."""
     from ... import context as ctx
+    from ... import llm
 
-    window = await ctx.model_window(settings.openai_base_url, settings.llm_model)
+    # The engine that will answer: the second answer model's on a turn that
+    # chose it (2026-12-04), the main model's otherwise.
+    base_url, _key, model = llm.resolve_model_choice("smart")
+    window = await ctx.model_window(base_url, model)
     return await build(
         blocks,
         budget=budget_for(effort, window=window),
         count=ctx.count_tokens,
-        base_url=settings.openai_base_url,
-        model=settings.llm_model,
+        base_url=base_url,
+        model=model,
     )

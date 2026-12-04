@@ -602,7 +602,9 @@ async def _overrides(caller: ApiCaller) -> Any:
     """
     try:
         return await db.run_in_thread(
-            db.public_model_overrides, caller.workspace_id, list(registry.PUBLIC_MODEL_IDS)
+            # Every catalogued id, the second answer model's included
+            # (2026-12-04): its id is a setting, not in the constant tuple.
+            db.public_model_overrides, caller.workspace_id, list(registry.public_model_ids())
         )
     except Exception:  # noqa: BLE001
         log.warning("public_models overrides unreadable; serving the declared set", exc_info=True)
@@ -928,7 +930,7 @@ async def _parse_generating(
         # still needs an estimate.
         parsed.estimate = context.estimate_messages(parsed.request_model.chat_messages())
         return parsed
-    if declared.engine in engines.SIDECAR_CHAT_ENGINES:
+    if declared.engine in engines.PROBED_CHAT_ENGINES:
         # Narrow-only and cached for five minutes: the engine's own served
         # window may shrink the public ceiling, never widen it.
         await engines.served_window(declared.engine)
@@ -3724,6 +3726,8 @@ _CHAT_FIELDS = (
     "tools",
     "tool_choice",
     "parallel_tool_calls",
+    # 2026-12-04: the thinking level, Responses' `reasoning.effort`.
+    "reasoning_effort",
 )
 
 _JSON_SCHEMA_FIELDS = ("name", "schema", "strict", "description")
@@ -3768,9 +3772,11 @@ def _chat_response_format(value: Any) -> Dict[str, Any]:
 
 def _check_chat_template_kwargs(value: Any) -> None:
     """`chat_template_kwargs` is accepted only as `{"enable_thinking": false}`:
-    /v1 always runs with thinking off (`streaming.PUBLIC_EFFORT`), so that
-    value is what the engine is sent anyway. Anything else would be a knob
-    this API does not turn, which CONTRACT §8 says is a 400."""
+    /v1 runs with thinking off (`streaming.PUBLIC_EFFORT`) unless the request
+    names a `reasoning_effort` (2026-12-04), so that value is what the engine
+    is sent anyway. Anything else would be a knob this API does not turn,
+    which CONTRACT §8 says is a 400; thinking is asked for with
+    `reasoning_effort`, never here."""
     if not isinstance(value, Mapping):
         raise errors.invalid_request(
             "chat_template_kwargs must be an object.", param="chat_template_kwargs"
@@ -3783,7 +3789,7 @@ def _check_chat_template_kwargs(value: Any) -> None:
         )
     if "enable_thinking" in value and value["enable_thinking"] is not False:
         raise errors.invalid_request(
-            "This API runs with thinking off; enable_thinking must be false.",
+            "enable_thinking must be false; ask for thinking with reasoning_effort.",
             param="chat_template_kwargs.enable_thinking",
         )
 
@@ -4044,14 +4050,26 @@ def _from_chat_completions(payload: Any) -> Tuple[models.ResponsesRequest, bool]
         body["tool_choice"] = _chat_tool_choice(payload["tool_choice"])
     if payload.get("parallel_tool_calls") is not None:
         body["parallel_tool_calls"] = payload["parallel_tool_calls"]
+    if payload.get("reasoning_effort") is not None:
+        body["reasoning"] = {"effort": payload["reasoning_effort"]}
     try:
         parsed = models.parse_responses_request(body)
     except errors.ApiError as refusal:
         # The validator speaks the Responses dialect; a chat caller sent
-        # `response_format`, so that is the field the 400 names.
+        # `response_format` / `reasoning_effort`, so that is the field the
+        # 400 names.
         if (refusal.param or "").startswith("text"):
             raise errors.invalid_request(refusal.message, param="response_format") from None
+        if (refusal.param or "").startswith("reasoning"):
+            raise errors.invalid_request(refusal.message, param="reasoning_effort") from None
         raise
+    kwargs = payload.get("chat_template_kwargs")
+    if isinstance(kwargs, Mapping) and kwargs.get("enable_thinking") is False and parsed.reasoning_effort() != "off":
+        # Two fields that disagree: one of them would have to be ignored.
+        raise errors.invalid_request(
+            "reasoning_effort asks for thinking and chat_template_kwargs.enable_thinking turns it off; send one.",
+            param="reasoning_effort",
+        )
     return parsed, bool(options.get("include_usage", False))
 
 

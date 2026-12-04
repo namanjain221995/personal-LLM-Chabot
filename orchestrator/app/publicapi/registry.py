@@ -17,6 +17,12 @@ metered `/v1` route that proxies to it (CONTRACT §11). What changed is that
 the catalogue names them — under TechSara brand ids, never under the
 checkpoint name or the address behind them.
 
+A SEVENTH SINCE 2026-12-04 (owner request, docs/ALT-MODEL.md): the second
+answer model, `techsara4-35b` on engine key `alt`, catalogued after the
+flagship and declared only when ALT_MAIN_BASE_URL and ALT_MAIN_MODEL are set.
+Its id comes from settings (`alt_public_id`), so `public_model_ids()` — not
+the constant PUBLIC_MODEL_IDS — is the full list.
+
 WHAT THE GUARD MEANS NOW. `internal` is the served model NAME of the engine an
 entry resolves to, read from `settings` when the entry is built. Two things
 must never be true of it, and `guard_internal_target()` raises at
@@ -82,6 +88,15 @@ PUBLIC_MODEL_IDS: Tuple[str, ...] = (
     TECHSARA_WHISPER,
 )
 
+#: THE SECOND ANSWER MODEL (2026-12-04, docs/ALT-MODEL.md §4). Its id is
+#: `settings.alt_main_public_id` (this is the default), read at call time like
+#: every other target, so it is not in the constant tuple above:
+#: `public_model_ids()` is the full list, in `/v1/models` order. It is
+#: catalogued only while its id passes `guard_public_id` and is none of the
+#: ids above, and declared only while ALT_MAIN_BASE_URL and ALT_MAIN_MODEL
+#: are both set (`_alt_configured`).
+TECHSARA4_35B = "techsara4-35b"
+
 #: The closed set of engine keys a public model may resolve to. `engines.py`
 #: maps each to a base URL and served model name at call time; nothing else
 #: can be named.
@@ -91,6 +106,8 @@ ENGINE_OCR = "ocr"
 ENGINE_EMBED = "embed"
 ENGINE_RERANK = "rerank"
 ENGINE_ASR = "asr"
+#: The second answer model's engine (ALT_MAIN_BASE_URL / ALT_MAIN_MODEL).
+ENGINE_ALT = "alt"
 ENGINE_KEYS: Tuple[str, ...] = (
     ENGINE_MAIN,
     ENGINE_ROUTER,
@@ -98,7 +115,23 @@ ENGINE_KEYS: Tuple[str, ...] = (
     ENGINE_EMBED,
     ENGINE_RERANK,
     ENGINE_ASR,
+    ENGINE_ALT,
 )
+
+#: The engines a public generation reaches through `llm.stream_chat_events`
+#: (never `engines.stream_chat`): `_fit` sizes the call with the engine's own
+#: `/tokenize`, and JSON mode, tools and images take the same code path. The
+#: main model, and the second answer model inside `llm.use_alt_main`.
+LLM_ENGINES: Tuple[str, ...] = (ENGINE_MAIN, ENGINE_ALT)
+
+#: Thinking levels on `/v1` (`reasoning.effort` / `reasoning_effort`). `off`
+#: is no thinking at all and the default on every model; a model lists the
+#: levels it takes in `reasoning_efforts`. Repeated from
+#: `llm.ALT_REASONING_EFFORTS` because this module may import only `..config`
+#: (a test pins that the two agree).
+REASONING_OFF = "off"
+NO_REASONING: Tuple[str, ...] = (REASONING_OFF,)
+ALT_REASONING_EFFORTS: Tuple[str, ...] = ("off", "low", "high", "xhigh")
 
 KIND_CHAT = "chat"
 KIND_EMBEDDING = "embedding"
@@ -306,6 +339,10 @@ class PublicModel:
     clamp_basis: Optional[str] = CLAMP_EXACT
     context_reserve: int = 0
     max_images: int = 0
+    #: The thinking levels a request may ask this model for (2026-12-04).
+    #: `("off",)` for every model that does not think on this API; rendered
+    #: on chat models only.
+    reasoning_efforts: Tuple[str, ...] = NO_REASONING
 
     def __post_init__(self) -> None:
         # The guards run on CONSTRUCTION, not only on the entries the
@@ -336,7 +373,9 @@ class PublicModel:
     def to_wire(self) -> Dict[str, Any]:
         """The Model object of CONTRACT §15, additive over the one-model
         shape. Nullable ceilings are null — never 0 — for a model that has
-        none (an embedding model generates nothing)."""
+        none (an embedding model generates nothing), and so is
+        `reasoning_efforts` (2026-12-04): a model that writes no text has no
+        thinking level either."""
         return {
             "id": self.id,
             "object": "model",
@@ -360,6 +399,7 @@ class PublicModel:
             "max_output_tokens": self.max_output_tokens,
             "default_max_output_tokens": self.default_max_output_tokens,
             "limits": dict(self.limits),
+            "reasoning_efforts": list(self.reasoning_efforts) if self.kind == KIND_CHAT else None,
         }
 
 
@@ -380,10 +420,11 @@ _IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 #: `https://host/v1` and `https://host:443/v1` are the same target.
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
-#: TechSara vocabulary: `techsara-` then lowercase words joined by single
-#: dashes. No dot, slash or colon, so no URL, path, host:port or checkpoint
+#: TechSara vocabulary: `techsara`, an optional generation number
+#: (`techsara4-35b`, 2026-12-04), then lowercase words each after a single
+#: dash. No dot, slash or colon, so no URL, path, host:port or checkpoint
 #: name (`Qwen/Qwen3-VL-8B`) can be a public id.
-_PUBLIC_ID_RE = re.compile(r"^techsara-[a-z0-9]+(-[a-z0-9]+)*$")
+_PUBLIC_ID_RE = re.compile(r"^techsara[0-9]*-[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 def _address_forms(value: Any) -> Tuple[str, str]:
@@ -429,6 +470,7 @@ def _service_names() -> Dict[str, str]:
         ENGINE_EMBED: getattr(settings, "embed_model", ""),
         ENGINE_RERANK: getattr(settings, "rerank_model", ""),
         ENGINE_ASR: getattr(settings, "asr_model", ""),
+        ENGINE_ALT: getattr(settings, "alt_main_model", ""),
         "agent": getattr(settings, "agent_model", ""),
         "vision": getattr(settings, "vision_model", ""),
     }
@@ -447,6 +489,7 @@ def _service_urls() -> Tuple[str, ...]:
         getattr(settings, "ocr_remote_base_url", ""),
         getattr(settings, "rerank_base_url", ""),
         getattr(settings, "asr_base_url", ""),
+        getattr(settings, "alt_main_base_url", ""),
     ]
     urls.extend(getattr(settings, "asr_base_urls", ()) or ())
     return tuple(str(url) for url in urls if str(url or "").strip())
@@ -582,6 +625,7 @@ def engine_base_url(engine: str) -> str:
         ENGINE_OCR: "ocr_base_url",
         ENGINE_EMBED: "embed_base_url",
         ENGINE_RERANK: "rerank_base_url",
+        ENGINE_ALT: "alt_main_base_url",
     }.get(engine, "")
     return str(getattr(settings, attribute, "") or "").rstrip("/") if attribute else ""
 
@@ -913,6 +957,95 @@ def _build_asr(configured: bool) -> PublicModel:
     )
 
 
+def alt_public_id() -> str:
+    """The second answer model's public id: ALT_MAIN_PUBLIC_ID, default
+    `techsara4-35b`. Read now; NOT validated here (`_alt_id_usable` is)."""
+    return str(getattr(settings, "alt_main_public_id", "") or "").strip() or TECHSARA4_35B
+
+
+def _alt_id_usable() -> bool:
+    """Whether the second model's id may be catalogued at all: TechSara
+    vocabulary naming nothing internal (`guard_public_id`), and not one of the
+    six fixed ids — ALT_MAIN_PUBLIC_ID=techsara-35b would otherwise shadow the
+    flagship with a different engine. A refusal is logged and the entry is
+    left out of the catalogue entirely: there is no `PublicModel` to hold an
+    id the guard refuses."""
+    model_id = alt_public_id()
+    if model_id in PUBLIC_MODEL_IDS:
+        log.error("ALT_MAIN_PUBLIC_ID %r is another public model's id; the second model is not catalogued", model_id)
+        return False
+    try:
+        guard_public_id(model_id)
+    except InternalTargetError:
+        log.error("ALT_MAIN_PUBLIC_ID is not a public model id; the second model is not catalogued")
+        return False
+    return True
+
+
+def _alt_configured() -> bool:
+    """`llm.alt_main_configured()` (ALT_MAIN_BASE_URL and ALT_MAIN_MODEL both
+    set), restated here because this module imports only `..config` — and
+    narrowed the way every sidecar is: an alt engine on the MAIN engine's
+    address, or serving the main checkpoint, would publish the main model a
+    second time around its breaker and admission lanes, so it is withdrawn."""
+    url = getattr(settings, "alt_main_base_url", "")
+    name = getattr(settings, "alt_main_model", "")
+    if not _clean(url) or not _configured_name(name):
+        return False
+    return not _same_address(url, getattr(settings, "openai_base_url", ""))
+
+
+def _alt_limits() -> Tuple[int, int]:
+    """(context window, public output ceiling) for the second model:
+    ALT_MAIN_CONTEXT_TOKENS narrowed by the engine's served window, and
+    ALT_MAIN_MAX_OUTPUT_TOKENS narrowed by that window and by
+    PUBLIC_API_MAX_OUTPUT_TOKENS."""
+    window = _narrowed(max(1, setting_int("ALT_MAIN_CONTEXT_TOKENS", 262_144)), ENGINE_ALT)
+    ceiling = max(1, min(setting_int("ALT_MAIN_MAX_OUTPUT_TOKENS", 32_768), window, max_output_tokens_setting()))
+    return window, ceiling
+
+
+def _build_alt(configured: bool) -> PublicModel:
+    """The second answer model (docs/ALT-MODEL.md §4): the main model's
+    protocol on its own engine — `llm.alt_main_capabilities()` is the main
+    capabilities with the alt name, window and ceiling — so vision, tools,
+    JSON mode, streaming and background are the main model's. Sized like the
+    main model (`_fit` clamps with the engine's /tokenize: CLAMP_EXACT, the
+    context safety margin as its reserve), gated by its own `alt` gate."""
+    capabilities = getattr(settings, "main_capabilities", None)
+    window, ceiling = _alt_limits()
+    reserve = max(0, int(getattr(settings, "context_safety_margin", 512) or 0))
+    context_window, max_input = _chat_window_numbers(window, reserve)
+    vision = bool(getattr(capabilities, "supports_vision", False))
+    limits: Dict[str, Any] = {}
+    if vision:
+        limits["max_images_per_request"] = MAIN_MAX_IMAGES
+    return PublicModel(
+        id=alt_public_id(),
+        internal=(getattr(settings, "alt_main_model", "") if configured else ""),
+        engine=ENGINE_ALT,
+        kind=KIND_CHAT,
+        chat=bool(getattr(capabilities, "supports_chat", True)),
+        streaming=bool(getattr(capabilities, "supports_streaming", True)),
+        vision=vision,
+        tools=bool(getattr(settings, "public_api_tools_enabled", True)),
+        embeddings=False,
+        background=True,
+        endpoints=_CHAT_ENDPOINTS,
+        context_window=context_window,
+        max_input_tokens=max_input,
+        max_output_tokens=ceiling,
+        default_max_output_tokens=max(1, min(public_default_max_output_tokens(), ceiling)),
+        limits=limits,
+        default_temperature=0.2,
+        clamp_basis=CLAMP_EXACT,
+        context_reserve=reserve,
+        max_images=MAIN_MAX_IMAGES if vision else 0,
+        status=STATUS_AVAILABLE if configured else STATUS_NOT_CONFIGURED,
+        reasoning_efforts=ALT_REASONING_EFFORTS,
+    )
+
+
 #: id → (is it configured on this deployment?, how to build it), in
 #: PUBLIC_MODEL_IDS order.
 _BUILDERS = (
@@ -925,14 +1058,29 @@ _BUILDERS = (
 )
 
 
+def _builders() -> Tuple[Tuple[str, Any, Any], ...]:
+    """`_BUILDERS` with the second answer model right after the flagship —
+    the two answer models first in `/v1/models` — when its id is usable."""
+    if not _alt_id_usable():
+        return _BUILDERS
+    return (_BUILDERS[0], (alt_public_id(), _alt_configured, _build_alt), *_BUILDERS[1:])
+
+
+def public_model_ids() -> Tuple[str, ...]:
+    """Every id the code catalogues now, in `/v1/models` order: the six of
+    PUBLIC_MODEL_IDS and the second answer model's (2026-12-04). What a
+    `public_models` override may name (`db.public_model_overrides`)."""
+    return tuple(model_id for model_id, _configured, _build in _builders())
+
+
 def catalogue() -> Tuple[PublicModel, ...]:
-    """All six entries, each `available` or `not_configured` — for the
+    """Every entry, each `available` or `not_configured` — for the
     console, which shows an operator what this deployment could offer.
 
     NEVER the answer to "what may a caller use": that is `declared_models()`.
     """
     entries = []
-    for model_id, configured, build in _BUILDERS:
+    for model_id, configured, build in _builders():
         is_configured = bool(configured())
         try:
             entries.append(build(is_configured))

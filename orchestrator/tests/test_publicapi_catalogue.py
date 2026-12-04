@@ -54,10 +54,15 @@ def test_an_engine_the_deployment_does_not_run_is_not_configured_rather_than_lis
     assert "techsara-rerank" not in declared
     assert "techsara-whisper" not in declared
     statuses = {model.id: model.status for model in registry.catalogue()}
-    # The console still shows all six, so an operator can see what is off.
-    assert list(statuses) == list(registry.PUBLIC_MODEL_IDS)
+    # The console still shows every entry, so an operator can see what is
+    # off: the six fixed ids and, since 2026-12-04, the second answer model
+    # after the flagship (not configured in the test environment).
+    assert list(statuses) == list(registry.public_model_ids())
+    assert [i for i in statuses if i != registry.TECHSARA4_35B] == list(registry.PUBLIC_MODEL_IDS)
     assert statuses["techsara-ocr"] == statuses["techsara-rerank"] == "not_configured"
     assert statuses["techsara-whisper"] == "not_configured"
+    assert statuses[registry.TECHSARA4_35B] == "not_configured"
+    assert registry.TECHSARA4_35B not in declared
     assert statuses["techsara-35b"] == "available"
     # A not-configured entry names nothing that could be reached.
     for model in registry.catalogue():

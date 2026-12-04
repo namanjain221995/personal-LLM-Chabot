@@ -1,8 +1,13 @@
 """The /v1 API never receives chat's sampling plan (answer-quality C6/C10).
 
-- publicapi/streaming.py never names `answer_plan` among the keywords it
-  forwards to llm.stream_chat_events, so no server-chosen top_p, top_k, min_p
-  or presence_penalty can ride on a /v1 request;
+- publicapi/streaming.py forwards no answer plan of chat's to
+  llm.stream_chat_events, so no server-chosen top_p, top_k, min_p or
+  presence_penalty can ride on a /v1 request. Since 2026-12-04 it forwards
+  exactly ONE plan of its own, `streaming._THINKING_PLAN`, on the second
+  answer model at a thinking level: it turns thinking on and its `sampling`
+  is an immutable empty mapping (thinking must share the caller's
+  `max_output_tokens`, which only a plan that decides thinking makes
+  `stream_chat_events` honour);
 - a /v1 generation at temperature 0.2, through the REAL stream_chat_events and
   a fake engine, reaches the engine with temperature 0.2 and none of them;
 - a /v1 body with top_p is still refused (a 400 with param 'top_p').
@@ -34,12 +39,40 @@ def _forwarded_keyword_names() -> set:
     return names
 
 
-def test_streaming_never_forwards_answer_plan():
+def _answer_plan_values() -> list:
+    """Every expression streaming.py assigns to `kwargs["answer_plan"]`."""
+    tree = ast.parse(inspect.getsource(streaming))
+    values = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Name)
+                and target.value.id in ("kwargs", "sidecar_kwargs")
+                and isinstance(target.slice, ast.Constant)
+                and target.slice.value == "answer_plan"
+            ):
+                values.append(node.value)
+    return values
+
+
+def test_streaming_forwards_no_sampling_plan_only_its_own_thinking_switch():
     names = _forwarded_keyword_names()
     assert "wall_clock_s" in names  # the parse found the real tuple
-    assert "answer_plan" not in names
     assert "answer_guard" not in names
-    assert "answer_plan" not in inspect.getsource(streaming)
+    # The one plan /v1 forwards is its own constant, never a plan built per
+    # request or taken from chat.
+    values = _answer_plan_values()
+    assert values and all(isinstance(v, ast.Name) and v.id == "_THINKING_PLAN" for v in values)
+    plan = streaming._THINKING_PLAN
+    assert plan.enable_thinking is True
+    assert dict(plan.sampling) == {}
+    with pytest.raises(TypeError):
+        plan.sampling["top_p"] = 0.9  # type: ignore[index]
+    with pytest.raises(Exception):
+        plan.sampling = {"top_p": 0.9}  # type: ignore[misc]
 
 
 def test_a_v1_generation_keeps_the_callers_temperature_and_nothing_else(world):

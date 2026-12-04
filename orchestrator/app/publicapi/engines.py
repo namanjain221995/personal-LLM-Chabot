@@ -72,8 +72,16 @@ PROBE_TIMEOUT_S = 3.0
 #: probe per half minute rather than one per request.
 PROBE_FAILURE_BACKOFF_S = 30.0
 
-#: The engine keys `stream_chat` serves. The main model is deliberately absent.
+#: The engine keys `stream_chat` serves. The main model is deliberately absent,
+#: and so is the second answer model: both are reached through
+#: `llm.stream_chat_events` only (registry.LLM_ENGINES).
 SIDECAR_CHAT_ENGINES = (registry.ENGINE_ROUTER, registry.ENGINE_OCR)
+
+#: The chat engines whose served window the router probes before planning
+#: (`served_window`, narrow-only). The second answer model's public window is
+#: ALT_MAIN_CONTEXT_TOKENS, a setting; `_fit` would TRIM a prompt that fits
+#: the setting and not the engine, which `/v1` must never do silently.
+PROBED_CHAT_ENGINES = (*SIDECAR_CHAT_ENGINES, registry.ENGINE_ALT)
 
 
 @dataclass(frozen=True)
@@ -98,6 +106,18 @@ def target(engine: str) -> Optional[EngineTarget]:
             base_url=str(settings.openai_base_url).rstrip("/"),
             model=str(settings.llm_model),
             api_key=getattr(settings, "openai_api_key", None),
+        )
+    if engine == registry.ENGINE_ALT:
+        # The second answer model (2026-12-04). Generation reaches it through
+        # llm.use_alt_main, never through this target; the target is for its
+        # /metrics witness, the served-window probe and the file token count.
+        if not registry._alt_configured():
+            return None
+        return EngineTarget(
+            key=engine,
+            base_url=registry.engine_base_url(engine),
+            model=str(getattr(settings, "alt_main_model", "")),
+            api_key=getattr(settings, "alt_main_api_key", None),
         )
     configured = {
         registry.ENGINE_ROUTER: registry._router_configured,
@@ -394,6 +414,7 @@ async def stream_chat(
 
 __all__ = [
     "EngineTarget",
+    "PROBED_CHAT_ENGINES",
     "READ_TIMEOUT_S",
     "SIDECAR_CHAT_ENGINES",
     "metrics_root",

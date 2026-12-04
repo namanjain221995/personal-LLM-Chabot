@@ -413,6 +413,15 @@ async def _fit(
     """
     if _is_primary(base_url) and not _breaker.main_allows():
         await wait_admitted(what=what, base_url=base_url, recovery_s=recovery_s)
+    if _is_alt_main(base_url):
+        # The second answer model's output ceiling (ALT_MAIN_MAX_OUTPUT_TOKENS,
+        # docs/ALT-MODEL.md §1), thinking included: the thinking-on floor
+        # (MAX_OUTPUT_TOKENS) and a caller's larger ask stop here. Its window
+        # is its own engine's, read from its /tokenize (context.model_window).
+        requested_max_tokens = min(
+            int(requested_max_tokens or settings.model_max_output),
+            int(settings.alt_main_max_output_tokens),
+        )
     if continuation:
         # A continuation is never sized send-first: it goes to
         # `_fit_continuation`, which does its own arithmetic and starts no
@@ -1062,12 +1071,12 @@ async def chat_completion(
     off the wrong object. The streaming path already learned this lesson (see
     stream_chat_completion); this is the same fix for the non-streaming one.
     """
-    model_id = model or settings.llm_model
     thinking = _thinking_allowed(thinking)  # Fast never thinks
-    client = _openai_client()
+    # The main model, or the second one on a turn that chose it (_main_target).
+    client, base_url, model_id, capabilities = _main_target(model)
     sized, budget = await _fit(
         normalize_system(messages),
-        base_url=settings.openai_base_url,
+        base_url=base_url,
         model=model_id,
         requested_max_tokens=max_tokens,
         what="chat_completion",
@@ -1078,15 +1087,15 @@ async def chat_completion(
         temperature=temperature,
         max_tokens=budget,
     )
-    extra_body = reasoning_extra_body(settings.main_capabilities, thinking)
+    extra_body = reasoning_extra_body(capabilities, thinking)
     if extra_body is not None:
         request["extra_body"] = extra_body
     reset_finish_reason()
-    async with _settling(sized, settings.openai_base_url):
-        resp = await _primary_send(client, request, what="chat_completion", base_url=settings.openai_base_url)
+    async with _settling(sized, base_url):
+        resp = await _primary_send(client, request, what="chat_completion", base_url=base_url)
     _capture_usage(resp)
     _capture_finish(resp)
-    _, content = split_reasoning(resp.choices[0].message, settings.main_capabilities)
+    _, content = split_reasoning(resp.choices[0].message, capabilities)
     return content
 
 
@@ -1105,7 +1114,6 @@ async def chat_completion_with_reasoning(
     follows the effort (fast/low: off), with the same budget-grown max_tokens
     as the streaming path.
     """
-    model_id = model or settings.llm_model
     thinking_on = _thinking_allowed(wants_thinking("smart", effort))  # Fast never thinks
     budget_tokens = thinking_budget(effort) if thinking_on else None
     requested = max_tokens
@@ -1117,10 +1125,11 @@ async def chat_completion_with_reasoning(
             # answer always fit (same policy as the streaming path).
             requested = max(max_tokens or 0, settings.max_output_tokens)
 
-    client = _openai_client()
+    # The main model, or the second one on a turn that chose it (_main_target).
+    client, base_url, model_id, capabilities = _main_target(model)
     sized, budget = await _fit(
         normalize_system(messages),
-        base_url=settings.openai_base_url,
+        base_url=base_url,
         model=model_id,
         requested_max_tokens=requested,
         what="chat_completion_with_reasoning",
@@ -1128,7 +1137,7 @@ async def chat_completion_with_reasoning(
     request = dict(
         model=model_id, messages=sized, temperature=temperature, max_tokens=budget
     )
-    extra_body = reasoning_extra_body(settings.main_capabilities, thinking_on)
+    extra_body = reasoning_extra_body(capabilities, thinking_on)
     if extra_body is not None:
         request["extra_body"] = extra_body
     import asyncio as _asyncio
@@ -1137,10 +1146,10 @@ async def chat_completion_with_reasoning(
         # The hang guard for the non-streaming collector: a candidate stuck
         # in a repetition loop dies at the wall clock instead of holding the
         # whole best-of-N gather hostage.
-        async with _settling(sized, settings.openai_base_url):
+        async with _settling(sized, base_url):
             resp = await _asyncio.wait_for(
                 _primary_send(client, request, what="chat_completion_with_reasoning",
-                              base_url=settings.openai_base_url),
+                              base_url=base_url),
                 timeout=settings.gen_wall_clock_s,
             )
     except _asyncio.TimeoutError:
@@ -1155,7 +1164,7 @@ async def chat_completion_with_reasoning(
     # Best-of-N candidates were invisible to usage_events until 2026-09-13
     # (F045); recorded exactly as chat_completion records it.
     _capture_usage(resp)
-    return split_reasoning(resp.choices[0].message, settings.main_capabilities)
+    return split_reasoning(resp.choices[0].message, capabilities)
 
 
 async def stream_chat_completion(
@@ -1167,12 +1176,12 @@ async def stream_chat_completion(
     thinking: bool = True,
 ) -> AsyncIterator[str]:
     """Streaming chat completion; yields text deltas."""
-    model_id = model or settings.llm_model
     thinking = _thinking_allowed(thinking)  # Fast never thinks
-    client = _openai_client()
+    # The main model, or the second one on a turn that chose it (_main_target).
+    client, base_url, model_id, capabilities = _main_target(model)
     sized, budget = await _fit(
         normalize_system(messages),
-        base_url=settings.openai_base_url,
+        base_url=base_url,
         model=model_id,
         requested_max_tokens=max_tokens,
         what="stream",
@@ -1188,7 +1197,7 @@ async def stream_chat_completion(
         # the model spent the whole allowance thinking and streamed NO answer
         # at all — the UI showed a data table with empty prose above it.
     )
-    extra_body = reasoning_extra_body(settings.main_capabilities, thinking)
+    extra_body = reasoning_extra_body(capabilities, thinking)
     if extra_body is not None:
         request["extra_body"] = extra_body
     reset_finish_reason()
@@ -1197,7 +1206,7 @@ async def stream_chat_completion(
         opened = await _open_stream(client, request)
         dispatched = True
     except BaseException as exc:
-        _withdraw_window_on_size_refusal(exc, settings.openai_base_url)
+        _withdraw_window_on_size_refusal(exc, base_url)
         raise
     finally:
         # Synchronous, so nothing can be cancelled between the dispatch and
@@ -1206,7 +1215,7 @@ async def stream_chat_completion(
             context.cancel_pending_count()
     async with _consume(opened) as stream:
         # Settled with the stream already held: a Stop here closes it.
-        await context.settle_pending_count(sized, settings.openai_base_url)
+        await context.settle_pending_count(sized, base_url)
         async for chunk in stream:
             _capture_usage(chunk)
             _capture_finish(chunk)
@@ -1240,6 +1249,11 @@ async def stream_chat_completion(
 #: The thinking levels of the second model, in rising order. `off` is no
 #: thinking at all ("Instant").
 ALT_REASONING_EFFORTS: Tuple[str, ...] = ("off", "low", "high", "xhigh")
+
+#: The FIRST answer model's public id (the chat picker, `meta.answer_model`).
+#: Never the checkpoint's name; publicapi/registry.TECHSARA_35B is the same
+#: string for /v1.
+MAIN_PUBLIC_ID = "techsara-35b"
 
 _alt_main: ContextVar[Optional[str]] = ContextVar("llm_alt_main", default=None)
 
@@ -1294,6 +1308,44 @@ def alt_reasoning_effort() -> Optional[str]:
 
 def _is_alt_main(base_url: str) -> bool:
     return bool(settings.alt_main_base_url) and str(base_url or "").rstrip("/") == settings.alt_main_base_url
+
+
+def answer_public_id() -> str:
+    """The public id of the model answering in this context: the second
+    model's inside `use_alt_main`, else MAIN_PUBLIC_ID."""
+    return settings.alt_main_public_id if _alt_main.get() is not None else MAIN_PUBLIC_ID
+
+
+def _main_target(model: Optional[str] = None) -> Tuple[Any, str, str, ModelCapabilities]:
+    """(client, base_url, model id, capabilities) for the non-streaming and
+    plain-streaming main-model calls: `chat_completion`,
+    `chat_completion_with_reasoning`, `stream_chat_completion`,
+    `chat_with_tools` and `json_completion`.
+
+    Outside `use_alt_main` it is exactly what those functions always used —
+    `_openai_client()`, OPENAI_BASE_URL, `model or settings.llm_model` and the
+    main model's capabilities — so their requests are byte-identical.
+
+    Inside it (a chat turn that chose the second model, 2026-12-04) every such
+    call goes to the second engine, as `stream_chat_events` already does
+    through `resolve_model_choice`. That is where the engines' own
+    answer-writing calls live (agent synthesis, report and SQL prose, the
+    search fallback, an artifact's compose and edit plan), the WHOLE in-app
+    Salesforce path (owner, 2026-12-04: the sf_intel planner and its tool
+    calls, SQL and SOQL writing, result summaries), and the helpers beside
+    them (a classifier fallback, a compaction summary): a turn on the second
+    model then never waits on the first engine's breaker, admission lanes or
+    continuity hold, and nothing it writes comes from a model the person did
+    not choose. The sidecars (`router_chat_completion`, embeddings, OCR) are
+    not main-model calls and stay where they are.
+    """
+    if _alt_main.get() is None:
+        return _openai_client(), settings.openai_base_url, model or settings.llm_model, settings.main_capabilities
+    # Resolved through the same alt-aware functions `stream_chat_events` uses,
+    # so the two paths can never disagree about the engine a turn is on.
+    base_url, api_key, served = resolve_model_choice("smart")
+    model_id = served if not model or model == settings.llm_model else model
+    return _client(base_url, api_key), base_url, model_id, capabilities_for_model_choice("smart")
 
 
 @functools.lru_cache(maxsize=4)
@@ -1691,12 +1743,15 @@ async def stream_chat_events(
       MAX_OUTPUT_TOKENS floor does not apply.
 
     `engine_state.note_chunk()` is called on every engine chunk: a chunk on
-    any stream is serving evidence for every silent one.
+    any stream is serving evidence for every silent one — of the MAIN engine.
+    A chunk from the second answer model proves nothing about the main engine
+    (2026-12-04), so it is not noted.
     """
     # Cleared before anything can fail, so a call that dies in sizing never
     # leaves the previous call's ceiling standing for its caller to report.
     reset_applied_max_tokens()
     base_url, api_key, model_id = resolve_model_choice(model_choice)
+    main_evidence = not _is_alt_main(base_url)
     thinking_on = wants_thinking(model_choice, effort)
     plan_thinking = getattr(answer_plan, "enable_thinking", None) if answer_plan is not None else None
     if plan_thinking is not None:
@@ -1863,7 +1918,8 @@ async def stream_chat_events(
         # Settled with the stream already held: a Stop here closes it.
         await context.settle_pending_count(sized, base_url)
         async for chunk in stream:
-            engine_state.note_chunk()
+            if main_evidence:
+                engine_state.note_chunk()
             _capture_finish(chunk)
             elapsed = _generation_clock() - started
             if clock is not None and elapsed > clock:
@@ -1944,7 +2000,8 @@ async def stream_chat_events(
                     reset_finish_reason()
                     async with _consume(await _open_stream(client, retry, **send)) as fb_stream:
                         async for fb_chunk in fb_stream:
-                            engine_state.note_chunk()
+                            if main_evidence:
+                                engine_state.note_chunk()
                             _capture_usage(fb_chunk)
                             _capture_finish(fb_chunk)
                             if not fb_chunk.choices:
@@ -2069,8 +2126,8 @@ async def chat_with_tools(
     to max_tokens (generous room), and overruns surface as a normal finish
     rather than a mangled call.
     """
-    client = _openai_client()
-    model_id = model or settings.llm_model
+    # The main model, or the second one on a turn that chose it (_main_target).
+    client, base_url, model_id, capabilities = _main_target(model)
     requested = max_tokens
     thinking = _thinking_allowed(thinking)  # Fast never thinks
     if thinking:
@@ -2081,7 +2138,7 @@ async def chat_with_tools(
             requested = max(max_tokens or 0, settings.max_output_tokens)
     sized, budget = await _fit(
         normalize_system(messages),
-        base_url=settings.openai_base_url,
+        base_url=base_url,
         model=model_id,
         what="chat_with_tools",
         requested_max_tokens=requested,
@@ -2094,18 +2151,18 @@ async def chat_with_tools(
         tools=list(tools),
         tool_choice=tool_choice,
     )
-    extra_body = reasoning_extra_body(settings.main_capabilities, thinking)
+    extra_body = reasoning_extra_body(capabilities, thinking)
     if extra_body is not None:
         request["extra_body"] = extra_body
     reset_finish_reason()
-    async with _settling(sized, settings.openai_base_url):
-        resp = await _primary_send(client, request, what="chat_with_tools", base_url=settings.openai_base_url)
+    async with _settling(sized, base_url):
+        resp = await _primary_send(client, request, what="chat_with_tools", base_url=base_url)
     _capture_usage(resp)
     _capture_finish(resp)
     message = resp.choices[0].message
     # The <think> fallback matters here most: a raw thinking block leaking
     # into `text` would be re-parsed downstream as if the model SAID it.
-    _, text = split_reasoning(message, settings.main_capabilities)
+    _, text = split_reasoning(message, capabilities)
     return text, _parse_tool_calls(message)
 
 
@@ -2158,7 +2215,6 @@ async def json_completion(
     the reasoning block, finish_reason=length, no JSON, and Think effort
     silently became Fast plus two minutes of thinking.
     """
-    model_id = model or settings.llm_model
     reset_finish_reason()
     requested = max_tokens
     thinking = _thinking_allowed(thinking)  # Fast never thinks
@@ -2169,10 +2225,11 @@ async def json_completion(
         elif budget_tokens is None:
             requested = max(max_tokens or 0, settings.max_output_tokens)
 
-    client = _openai_client()
+    # The main model, or the second one on a turn that chose it (_main_target).
+    client, base_url, model_id, capabilities = _main_target(model)
     sized, budget = await _fit(
         normalize_system(messages),
-        base_url=settings.openai_base_url,
+        base_url=base_url,
         model=model_id,
         requested_max_tokens=requested,
         what="json_completion",
@@ -2183,7 +2240,7 @@ async def json_completion(
         temperature=temperature,
         max_tokens=budget,
     )
-    extra_body = reasoning_extra_body(settings.main_capabilities, thinking)
+    extra_body = reasoning_extra_body(capabilities, thinking)
     if extra_body is not None:
         base["extra_body"] = extra_body
     budget_s = _generation_budget.get()
@@ -2201,7 +2258,7 @@ async def json_completion(
     # 400, not a failed turn: the request did reach the engine, so its count
     # is still owed to the lanes and the meter. Settling inside the `try`
     # would have cancelled it on the way to the re-send.
-    async with _settling(sized, settings.openai_base_url):
+    async with _settling(sized, base_url):
         if json_schema is not None:
             guided = dict(base)
             guided["response_format"] = {
@@ -2213,7 +2270,7 @@ async def json_completion(
                 },
             }
             try:
-                resp = await _primary_send(client, guided, what="json_completion", base_url=settings.openai_base_url)
+                resp = await _primary_send(client, guided, what="json_completion", base_url=base_url)
                 _capture_usage(resp)
                 _note_truncation(resp, schema_name, budget)
                 return resp.choices[0].message.content or ""
@@ -2230,7 +2287,7 @@ async def json_completion(
                     str(exc)[:160],
                 )
 
-        resp = await _primary_send(client, base, what="json_completion", base_url=settings.openai_base_url)
+        resp = await _primary_send(client, base, what="json_completion", base_url=base_url)
     # Until 2026-09-13 neither json_completion branch recorded usage (F045):
     # every Deep Research step, sf_intel plan, artifact compose and video
     # fusion spent main-model tokens the ledger and the per-key quotas never

@@ -93,7 +93,24 @@ whatever the client sent is ignored: `off` → `fast`; `low`, `high`, `xhigh` �
 For a turn on the second model, every call that writes text a person reads
 (the streamed answer, and an engine's own answer-writing calls) is made by the
 second model. Helper calls that never reach the person (routing, classifiers,
-query rewriting, titles, memory facts) may stay where they are.
+query rewriting, titles, memory facts) may stay where they are — EXCEPT on the
+Salesforce path (owner, 2026-12-04): there the whole path runs on the second
+model, not only the final answer — the route/plan decisions made for the
+Salesforce turn (the sf_intel planner and its tool calls or guided JSON, the
+main-model fallback of the route classifier), the SQL and SOQL writing, result
+summarising and the answer. Only the sidecars (the router classifier on the 8B,
+titles, memory facts, freshness, embeddings) stay where they are.
+
+As built: `llm.chat_completion`, `chat_completion_with_reasoning`,
+`stream_chat_completion`, `chat_with_tools` and `json_completion` resolve
+their engine, capabilities and thinking switch through the same functions as
+`stream_chat_events`, so every main-model call a turn makes (helpers
+included) goes to the second engine when the turn chose it. The Salesforce
+bridge is the exception it cannot reach: the sf_assistant service and the SFK
+pipeline call their own, separately configured engine (the first model's). An
+answer from either on a second-model turn is labelled `answer_model:
+techsara-35b`, with a status line saying the feature does not run on the
+second model yet.
 
 The assistant message's stored `meta` carries `answer_model` (the public id)
 and, for the second model, `reasoning_effort`, so a reload shows which model

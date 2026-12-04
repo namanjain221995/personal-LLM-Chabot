@@ -323,9 +323,10 @@ Validation, all enforced server-side:
 | `metadata` | ≤ 16 keys, key ≤ 64 chars, value ≤ 512 chars, strings only | 400 |
 | `stream` + `background` | any combination (§14); both true streams the job's events | — |
 | `store` | boolean, default `true`; `false` opts the request out of the durable log (§10, §14): cancelled on disconnect and on a restart, never resumable | 400 when not a boolean; 400 `param: store` with `background: true` |
-| `text` | optional `{"format": {…}}` — JSON mode (2026-10-27). `format.type` `text` (the default), `json_object`, or `json_schema` with `name` (`^[A-Za-z0-9_-]{1,64}$`), `schema` (an object, ≤ 64 KiB serialised), optional `strict` and `description` (≤ 1,024 chars). Sent to the engine as its `response_format`, which **constrains decoding**; `techsara-35b` only. A JSON-mode run is never continued after an interrupt (§10): it fails with the retry-safe `model_unavailable` | 400 `param: text.format`; 400 for any other model |
+| `text` | optional `{"format": {…}}` — JSON mode (2026-10-27). `format.type` `text` (the default), `json_object`, or `json_schema` with `name` (`^[A-Za-z0-9_-]{1,64}$`), `schema` (an object, ≤ 64 KiB serialised), optional `strict` and `description` (≤ 1,024 chars). Sent to the engine as its `response_format`, which **constrains decoding**; `techsara-35b` and `techsara4-35b` (§8.9) only. A JSON-mode run is never continued after an interrupt (§10): it fails with the retry-safe `model_unavailable` | 400 `param: text.format`; 400 for any other model |
 
-| `tools`, `tool_choice`, `parallel_tool_calls` | optional — tool calling (2026-11-20), §8.8. `techsara-35b` only | 400 `param: tools` / `tool_choice` / `parallel_tool_calls` |
+| `tools`, `tool_choice`, `parallel_tool_calls` | optional — tool calling (2026-11-20), §8.8. `techsara-35b` and `techsara4-35b` only | 400 `param: tools` / `tool_choice` / `parallel_tool_calls` |
+| `reasoning` | optional `{"effort": …}` — the thinking level (2026-12-04), §8.9. `off` (default) or `none` on every chat model; `low`, `high`, `xhigh` on a model that lists them in `reasoning_efforts` | 400 `param: reasoning.effort` (`reasoning.summary` and any other key: 400 naming it) |
 
 **Why only `data:` URLs.** vLLM fetches a remote image URL server-side and no
 `--allowed-media-domains` is set, so an `http(s)` URL reaching an engine would
@@ -352,15 +353,18 @@ anyone's conversation history.
 Accepted top-level fields, and nothing else: `model`, `messages`, `stream`,
 `store`, `max_tokens`, `max_completion_tokens`, `temperature`, `response_format`,
 `chat_template_kwargs`, `tools`, `tool_choice`, `parallel_tool_calls` (§8.8),
-`stream_options`
+`reasoning_effort` (§8.9), `stream_options`
 (only `include_usage`). `store` has the meaning of §8.1. `max_completion_tokens` is an alias of `max_tokens`; sending
 both is `400`. `response_format` (2026-10-27) is §8.1's `text.format` in the
 chat spelling: `{"type": "json_object"}`, or `{"type": "json_schema",
 "json_schema": {"name", "schema", "strict"?, "description"?}}`, refusals naming
-`response_format`. `chat_template_kwargs` is accepted only as
-`{"enable_thinking": false}`, which every `/v1` generation already runs with;
-`true` is `400 param: chat_template_kwargs.enable_thinking` and any other key
-is `400`. A message's `content` is a string or, on a `user` message, a list
+`response_format`. `reasoning_effort` (2026-12-04) is §8.1's `reasoning.effort`
+in the chat spelling, refusals naming `reasoning_effort`. `chat_template_kwargs` is accepted only as
+`{"enable_thinking": false}`, which every `/v1` generation runs with unless
+`reasoning_effort` asks for thinking;
+`true` is `400 param: chat_template_kwargs.enable_thinking`, any other key
+is `400`, and `false` beside a `reasoning_effort` other than `off`/`none` is
+`400 param: reasoning_effort`. A message's `content` is a string or, on a `user` message, a list
 of `{"type": "text", "text"}` and
 `{"type": "image_url", "image_url": {"url": "data:…", "detail": "auto"}}` parts,
 under exactly the image rules of §8.1. There is no `background`. With tools
@@ -370,9 +374,10 @@ under exactly the image rules of §8.1. There is no `background`. With tools
 ### 8.8 Tool calling (2026-11-20)
 
 `tools` on `POST /v1/responses` and `POST /v1/chat/completions`, on
-`techsara-35b` only (`capabilities.tools`; any other model is `400 param:
-tools`). Code: `publicapi/tools.py`, `models.Tool`, the loop in
-`streaming.Generation._run`. Tests: `tests/test_publicapi_tools.py`.
+`techsara-35b` and `techsara4-35b` (§8.9) only (`capabilities.tools`; any other
+model is `400 param: tools`). Code: `publicapi/tools.py`, `models.Tool`, the
+loop in `streaming.Generation._run`. Tests: `tests/test_publicapi_tools.py`,
+`tests/test_publicapi_alt_model.py`.
 
 **Two kinds of tool.**
 
@@ -485,6 +490,82 @@ request with `400` and sets `capabilities.tools` false; each server tool has
 its own. `web_search` is refused when no search provider is configured,
 `deep_research` when `DEEP_RESEARCH_ENABLED` is off. No scope beyond
 `responses.write` is required.
+
+### 8.9 Thinking levels and the second answer model (2026-12-04)
+
+Owner request, docs/ALT-MODEL.md. A second answer model, **`techsara4-35b`**
+(the id is `ALT_MAIN_PUBLIC_ID`; engine key `alt`), runs beside
+`techsara-35b` on its own engine (`ALT_MAIN_BASE_URL` / `ALT_MAIN_MODEL`). It
+exists only when both are set: otherwise it is absent from `GET /v1/models`,
+`404 model_not_found` everywhere, named nowhere in the OpenAPI document, and
+listed `not_configured` in the console catalogue only. Code:
+`publicapi/registry._build_alt`, `streaming._second_model`; tests:
+`tests/test_publicapi_alt_model.py`.
+
+**The request field**, both dialects, optional:
+
+| dialect | field | values |
+|---|---|---|
+| Responses | `reasoning: {"effort": <level>}` | `off` (default) or `none` (the same), `low`, `high`, `xhigh` |
+| Chat Completions | `reasoning_effort: <level>` | the same |
+
+Absent, `null`, `{}`, `off` and `none` all mean no thinking: `/v1` answers
+without thinking unless asked. A level the chosen model does not list in its
+`reasoning_efforts` is `400 invalid_request_error`, `param: reasoning.effort`
+(Responses) or `reasoning_effort` (Chat), and nothing reaches an engine —
+refused, never downgraded. Any other value, or another key in `reasoning`
+(`summary`, …), is `400` naming it.
+
+**`reasoning_efforts`** is a new array on every chat model object of
+`GET /v1/models`: `["off"]` for a model that does not think on this API
+(`techsara-35b`, `techsara-8b-vision`, `techsara-ocr`), `["off", "low",
+"high", "xhigh"]` for `techsara4-35b`; `null` on a model that writes no text.
+
+**What a level does.** The engine is sent `chat_template_kwargs:
+{"enable_thinking": true, "reasoning_effort": <level>}` (at `off`:
+`{"enable_thinking": false}`). The thinking text is **never returned** — no
+event, no output item, nothing in `output_text` — and its tokens **are** in
+`usage.output_tokens` (Chat: `completion_tokens`): thinking is generated
+output. `max_output_tokens` (Chat: `max_tokens`) bounds **thinking and answer
+together**, OpenAI's meaning for a reasoning model: an explicit value is sent
+to the engine as it is, so a budget the thinking spends entirely ends the
+response with no text and `incomplete_details.reason: max_output_tokens`
+(`finish_reason: length`). A thinking request that names no budget gets the
+model's whole `max_output_tokens` (32,768 on `techsara4-35b`) instead of the
+8,192 default, because a `high` or `xhigh` thought routinely outgrows 8,192.
+The bounds of the tool loop (§8.8) count thinking as output. A tool round's
+model call is made on the same model at the same level.
+
+**`techsara4-35b`** is the main model's protocol on another engine: chat,
+streaming, background, `store`, images (≤ 16 per request), JSON mode (§8.1)
+and tools (§8.8) work on it as on `techsara-35b`. Its numbers are settings:
+window `ALT_MAIN_CONTEXT_TOKENS` (262,144, narrowed by the engine's served
+`max_model_len`), output ceiling `ALT_MAIN_MAX_OUTPUT_TOKENS` (32,768),
+default 8,192 (thinking: the ceiling). What differs, and why:
+
+* **Capacity:** its own gate `alt`, `ALT_MAIN_MAX_CONCURRENT` (4) public
+  generations at a time, held for the whole generation; no admission lane,
+  no `main.*` gate, no LONG_OUTPUT seat (the engine is not the main engine's).
+  It does not yield to chat (the chat-busy probe cannot tell which model a chat
+  turn uses), like `techsara-8b-vision`.
+* **Liveness:** the sidecar guard (§11) on the engine's own `/metrics`, not
+  the main engine's controller; no `response.queued` for a recovering main
+  engine; failures map like a sidecar's (`model_unavailable`, never
+  `model_recovering`).
+* **Never continued.** Its engine refuses `continue_final_message` ("Qwen4
+  native chat encoding does not support continuing a final message", HTTP
+  400, measured 2026-12-04), and a thought could not be continued anyway. A
+  durable run on it that is interrupted, yielded or restarted after its first
+  answer token fails with the retry-safe `model_unavailable`, at every level;
+  one interrupted before any answer text is re-dispatched from the start.
+* **Sizing:** as `techsara-35b` — the engine is sent the requested
+  `max_output_tokens` and `llm._fit` clamps it with the engine's own
+  `/tokenize`; the applied value is reported (§8.3).
+* A stored background run whose deployment no longer runs the second model
+  fails with `503 model_unavailable`; it is never answered by `techsara-35b`.
+
+A request that names no level, on any model, sends its engine exactly what it
+sent before this section existed.
 
 ### 8.3 The output ceiling and the shared window (owner decision, 2026-09-13)
 
@@ -1079,6 +1160,12 @@ client → Cloudflare → cloudflared → v1-gateway (§19) → orchestrator →
   │                             admission_patient=True, on_dispatch=…)
   │    → admission.run (the shared NORMAL/LONG lanes) → breaker + engine state
   │    → vLLM main model (TP=2 across both Sparks)
+  ├─ techsara4-35b (§8.9, when configured)
+  │    → gate 'alt' (ALT_MAIN_MAX_CONCURRENT, 4)
+  │    → in the producer task: llm.use_alt_main(<level>)
+  │    → llm.stream_chat_events(… the same call …; at a level other than off:
+  │                             effort="think", answer_plan=thinking-on)
+  │    → no admission lane, no breaker, no controller → the second engine
   └─ techsara-8b-vision | techsara-ocr
        → gate 'router' | 'ocr'
        → publicapi/engines.stream_chat → router engine | OCR engine (worker)
@@ -1153,6 +1240,7 @@ atomically with a single statement, token counts written **once per request**.
 | model | kind | context window | max input tokens | max output tokens | default output | other |
 |---|---|---|---|---|---|---|
 | `techsara-35b` | chat | 1,000,000 | 999,232 | 1,000,000 | 8,192 | ≤ 16 images per request |
+| `techsara4-35b` (when configured, §8.9) | chat | 262,144 | 261,376 | 32,768 | 8,192; the ceiling with a thinking level | ≤ 16 images per request; `reasoning_efforts` `off`, `low`, `high`, `xhigh` |
 | `techsara-8b-vision` | chat | 24,576 | 24,320 | 24,576 | 8,192 | ≤ 8 images per request |
 | `techsara-ocr` | chat | 8,192 | 7,936 | 8,192 | 8,192 | exactly 1 image per request |
 | `techsara-embed` | embedding | 4,096 | 4,096 per input | none | none | ≤ 2,048 inputs, 1,024 dimensions |
@@ -1237,6 +1325,7 @@ admitted only when no other public request holds that engine. Released in
 | `main.normal` | 6 | none | — | no | no limit |
 | `main.extended` | 2 — admission's LONG_OUTPUT seats | admission's KV budget | — | to a chat LONG request | no limit |
 | `main.long` | 1, then one of admission's LONG_OUTPUT seats | admission's KV budget | — | to a chat LONG request, by suspending | no limit |
+| `alt` (§8.9) | 4 (`ALT_MAIN_MAX_CONCURRENT`) | none | — | no | no limit |
 | `router` | 4 | 24,576 | input at its byte bound + planned output | no | no limit |
 | `ocr` | 2 | none | — | yes | no limit |
 | `embed` | 2 | 8,192 | Σ min(upper bound, 4,096) per engine call | no | no limit |
@@ -1347,6 +1436,10 @@ defaults. The webhook settings are additionally clamped at use
 
 | setting | default | governs |
 |---|---|---|
+| `ALT_MAIN_BASE_URL` / `ALT_MAIN_MODEL` | unset | §8.9: the second answer model exists only when both are set |
+| `ALT_MAIN_PUBLIC_ID` | `techsara4-35b` | §8.9: its public id (must match the §15 id rule and be none of the other ids, else it is not catalogued) |
+| `ALT_MAIN_CONTEXT_TOKENS` / `ALT_MAIN_MAX_OUTPUT_TOKENS` | 262,144 / 32,768 | §8.9: its window and output ceiling |
+| `ALT_MAIN_MAX_CONCURRENT` | 4 | §8.9: its capacity gate `alt` |
 | `PUBLIC_API_TOOLS_ENABLED` | true | §8.8: off refuses every `tools` request |
 | `PUBLIC_API_TOOL_WEB_SEARCH_ENABLED` / `_WEB_FETCH_ENABLED` / `_DEEP_RESEARCH_ENABLED` | true | §8.8: one server tool |
 | `PUBLIC_API_TOOL_MAX_ROUNDS` | 6 | §8.8: model calls per request |
@@ -1641,42 +1734,49 @@ A code-level registry (`orchestrator/app/publicapi/registry.py`) is the source o
 truth — infrastructure cannot expose a model by appearing in Compose, and a
 database row cannot either.
 
-**Six public ids**, all TechSara brand ids (`PUBLIC_MODEL_IDS`):
+**Seven public ids**, all TechSara brand ids: the six of `PUBLIC_MODEL_IDS` and,
+since 2026-12-04, the second answer model, whose id is a setting
+(`registry.public_model_ids()` is the full list, in `/v1/models` order):
 
 | public id | engine key | internal target (never leaves the server) | declared when |
 |---|---|---|---|
 | `techsara-35b` | `main` | `settings.llm_model` on `settings.openai_base_url` | always |
+| `techsara4-35b` (`ALT_MAIN_PUBLIC_ID`, §8.9) | `alt` | `settings.alt_main_model` on `settings.alt_main_base_url` | both set, the URL not the main engine's and the name not the main checkpoint; catalogued only while its id passes `guard_public_id` and is none of the other six |
 | `techsara-8b-vision` | `router` | `settings.router_model` on `settings.router_base_url` | `router_base_url` set and not equal to `openai_base_url` |
 | `techsara-ocr` | `ocr` | `settings.ocr_model` on `settings.ocr_base_url` | `settings.ocr_enabled` |
 | `techsara-embed` | `embed` | `settings.embed_model` on `settings.embed_base_url` | `embed_base_url` set |
 | `techsara-rerank` | `rerank` | `settings.rerank_model` on `settings.rerank_base_url` (`/score`) | `rerank_backend` is remote and `rerank_base_url` set |
 | `techsara-whisper` | `asr` | the whisper replicas in `settings.asr_base_urls` | `settings.asr_enabled` |
 
-The router rule exists because a profile pointing the router at the main engine
-would otherwise publish the main model under a second id.
+The router and `alt` rules exist because a profile pointing either at the main
+engine would otherwise publish the main model under a second id.
 
 `PublicModel` carries `id`, `engine` (the closed set `main | router | ocr | embed
-| rerank | asr`), `kind` (`chat | embedding | rerank | transcription`), the
+| rerank | asr | alt`), `kind` (`chat | embedding | rerank | transcription`), the
 capability flags `chat, streaming, vision, tools, embeddings, rerank,
 audio_transcription, ocr, background`, `endpoints`, `context_window`,
 `max_input_tokens`, `max_output_tokens`, `default_max_output_tokens`, `limits`,
-the gate parameters and the clamp basis. `tools` is true on `techsara-35b`
-when `PUBLIC_API_TOOLS_ENABLED` is on (§8.8) and false for every other model.
+`reasoning_efforts` (§8.9), the gate parameters and the clamp basis. `tools` is
+true on `techsara-35b` and `techsara4-35b` when `PUBLIC_API_TOOLS_ENABLED` is on
+(§8.8) and false for every other model. `main` and `alt` are reached through
+`llm.stream_chat_events` (`registry.LLM_ENGINES`), the others through
+`publicapi/engines` and `publicapi/sidecars`.
 
 * `declared_models()` = the models configured and available on this deployment;
-  `catalogue()` = all six with `status` `available` or `not_configured`, for the
-  console.
+  `catalogue()` = every entry with `status` `available` or `not_configured`, for
+  the console.
 * **The database may only narrow.** A `public_models` row can disable a declared
   model; a row naming an id the code does not declare is ignored and cannot
   conjure one. A disabled or not-configured model is absent from `GET /v1/models`
   and `404` everywhere.
 * **Internal names never leave.** `to_wire()` renders `id`, `object`, `owned_by`,
   `status`, `kind`, `capabilities`, `endpoints`, `context_window`,
-  `max_input_tokens`, `max_output_tokens`, `default_max_output_tokens` and
-  `limits` — never the internal target, the engine key or a URL. The usage ledger
-  records the public id.
+  `max_input_tokens`, `max_output_tokens`, `default_max_output_tokens`, `limits`
+  and `reasoning_efforts` — never the internal target, the engine key or a URL.
+  The usage ledger records the public id.
 * **Guards, at construction.** `guard_public_id(id)` requires
-  `^techsara-[a-z0-9]+(-[a-z0-9]+)*$` and refuses any id that is, or is a
+  `^techsara[0-9]*-[a-z0-9]+(-[a-z0-9]+)*$` (the optional generation number since
+  2026-12-04, for `techsara4-35b`) and refuses any id that is, or is a
   near-miss of, an internal model name, URL, `host:port` or bare host.
   `guard_internal_target()` refuses an ADDRESS-shaped internal target (a
   `PublicModel` names a served model NAME read from settings, never a URL) and an
