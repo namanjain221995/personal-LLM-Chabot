@@ -1011,10 +1011,21 @@ jobs:
           set -euo pipefail
           docker build --file orchestrator/Dockerfile.cpu --tag "$NEW_IMAGE" orchestrator
 
+      # The baseline's SOURCE (its code, its migrations, its requirements.txt)
+      # built with THIS commit's Dockerfile.cpu. The recipe is CI
+      # infrastructure, and it is where a dependency constraint lives: on
+      # 2026-12-04 opentelemetry-api 1.46.0 broke every freshly resolved image,
+      # and a baseline built from its own unconstrained Dockerfile could not
+      # boot, so the reversibility arm failed on a commit that only added the
+      # constraint -- and would have failed again on the push that followed,
+      # where the baseline is the commit before it. What the two arms prove is
+      # about the baseline's code against the schema, not about how PyPI
+      # resolves on the day of the run; the box that would really roll back
+      # runs the baseline on its own frozen dependency layer.
       - name: Build the baseline commit's orchestrator-cpu image
         run: |
           set -euo pipefail
-          docker build --file ../db-rehearsal-baseline/orchestrator/Dockerfile.cpu \
+          docker build --file orchestrator/Dockerfile.cpu \
             --tag "$OLD_IMAGE" ../db-rehearsal-baseline/orchestrator
 
       # Read out of the image, not out of the checkout: the number that matters
