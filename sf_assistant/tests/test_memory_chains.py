@@ -615,6 +615,9 @@ def test_the_resolvers_raw_reply_never_reaches_the_ask_log(tmp_path, monkeypatch
         text = "".join(p.read_text() for p in Path(w.log.path).glob("ask_log-*.jsonl"))
         assert "SUMMARYMARK" not in text
         line = [json.loads(x) for x in text.splitlines() if x.strip() and '"rv-1"' in x][-1]
-        assert "rewrite_reply" not in line and line["memory"]["resolver"]["reply_chars"] > 0
+        assert line["memory"]["resolver"]["reply_chars"] > 0
+        # since the memory-live fixes (fix 1) the refusal goes to the v1 path: the line holds that rewrite's own reply
+        # (its prompt held 4 turns, no summary), as with memory off, never the resolver's
+        assert line["memory"]["resolver"]["reason"] == "use_rewrite" and line.get("rewrite_reply") == "UNCLEAR"
     finally:
         w.close()

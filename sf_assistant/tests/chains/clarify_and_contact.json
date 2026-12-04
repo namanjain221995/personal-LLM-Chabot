@@ -216,17 +216,21 @@
       "standalone": "",
       "ops": []
      },
-     "note": "no pending any more: 2 is no choice; it goes to the model, which cannot read it, and code asks",
+     "note": "no pending any more: 2 is no choice; it goes to the model, which cannot read it, and code asks; since the memory-live fixes of 2026-11-30 (fix 1) the refusal goes to the v1 rewrite, which refuses the same reading",
      "expect": {
-      "reason": "clarify",
+      "reason": "unclear_rewrite",
       "kind": "none",
       "model": true,
       "record": false,
       "ran_none": true,
       "pending": null,
-      "answer": "I could not tell how this goes on from the last query (number of Interviews per Interview Status, this year (2026-01-01 to 2026-12-31)). Please ask the full question.",
       "answer_not": [
        "How many candidates had interviews this year, by status?"
+      ],
+      "status": "unclear",
+      "rewrite": true,
+      "answer_has": [
+       "Please ask the full question"
       ]
      }
     }

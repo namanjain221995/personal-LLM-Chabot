@@ -1,0 +1,2266 @@
+{
+ "chains": [
+  {
+   "id": "ML01",
+   "title": "The owner's live chain: what is a department, list its members by pointer, the same as two complete questions, a knowledge answer, then 'that team'",
+   "design": "memory-live fixes of 2026-11-30: fix 4 (row 4), fix 2 (rows 5, 6), fix 3 (row 9)",
+   "steps": [
+    {
+     "q": "what is Dept One in the company",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "okay list out the team members of it",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Recruiter__c",
+         "via_field": "Department__c"
+        }
+       }
+      ]
+     },
+     "v1": {
+      "rewrite": "list out the team members of Dept One",
+      "record": [
+       {
+        "name": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        }
+       },
+       "The 4 members are listed.\nSource: the synthetic warehouse copy."
+      ]
+     },
+     "record": [
+      "The 4 members are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "note": "live: follow_set to the counted object via the lookup the count filtered on gave check_no_link",
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "rewrite": false,
+      "detail": "model_patch",
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ],
+         "limit": 200
+        },
+        "result_has": {
+         "total_count": 4
+        }
+       }
+      ],
+      "plan": {
+       "tool": "list_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ],
+          "limit": 200
+         }
+        }
+       ]
+      },
+      "plan_line_has": [
+       "Department = 'Dept One'"
+      ],
+      "read_as": "plan_line",
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ]
+     }
+    },
+    {
+     "q": "list out the team members of Dept One department",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Recruiter__c",
+         "via_field": "Department__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "The 4 members are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 4
+        }
+       }
+      ],
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ]
+     }
+    },
+    {
+     "q": "list out the employees working in Dept One team",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Recruiter__c",
+         "via_field": "Department__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "The 4 employees are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 4
+        }
+       }
+      ],
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ]
+     }
+    },
+    {
+     "q": "what does the Golf Desk team do",
+     "route": [
+      "NO_RECORDS"
+     ],
+     "resolve": {
+      "kind": "new",
+      "standalone": "what does the Golf Desk team do",
+      "ops": []
+     },
+     "expect": {
+      "reason": "knowledge",
+      "kind": "knowledge",
+      "detail": "stands_alone",
+      "model": false,
+      "ran_none": true,
+      "plan": {
+       "age": 1
+      }
+     }
+    },
+    {
+     "q": "can you list out the team members of that team",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Recruiter__c",
+         "via_field": "Department__c"
+        }
+       }
+      ]
+     },
+     "rewrite": "can you list out the team members of the Golf Desk team",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Team__c",
+          "op": "eq",
+          "value": "Golf Desk"
+         }
+        ]
+       }
+      },
+      "No member of that team is stored.\nSource: the synthetic warehouse copy."
+     ],
+     "note": "live: the resolver patched the older department plan (age 1) instead of the latest answer's team",
+     "expect": {
+      "reason": "records",
+      "detail": "stale_pointer",
+      "model": false,
+      "rewrite": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "ok": false
+       }
+      ],
+      "answer_starts": "Read as: `can you list out the team members of the Golf Desk team`",
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "ML02",
+   "title": "A patch that fails its link check goes to the v1 path, which answers as memory off",
+   "design": "memory-live fix 1: check_no_link and every other check_* answer as SFA_MEMORY=off",
+   "steps": [
+    {
+     "q": "what is Dept One in the company",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "okay list out the team members of it",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Interview__c",
+         "via_field": "Candidate__c"
+        }
+       }
+      ]
+     },
+     "rewrite": "list out the team members of Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "The 4 members are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "records",
+      "detail": "check_no_link",
+      "model": true,
+      "rewrite": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 4
+        }
+       }
+      ],
+      "answer_starts": "Read as: `list out the team members of Dept One`",
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "plan": {
+       "tool": "list_records"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "ML03",
+   "title": "A reply the resolver cannot read, on a count plan, goes to the v1 path",
+   "design": "memory-live fix 1: a clarify built from the plan with nothing to pick and nothing named is no answer",
+   "steps": [
+    {
+     "q": "what is Dept One in the company",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "okay list out the team members of it",
+     "resolve": "not a json reply",
+     "rewrite": "list out the team members of Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "The 4 members are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "records",
+      "detail": "bad_reply",
+      "model": true,
+      "rewrite": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        }
+       }
+      ],
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "ML04",
+   "title": "A complete question whose 'those' goes back to its own 'candidates', echoed by the model, is answered",
+   "design": "memory-live fixes of 2026-11-30: the live fragment_echo refusal (memory shadow, the v1 path)",
+   "steps": [
+    {
+     "q": "list the recruiters of Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "4 recruiters.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "list_records"
+      }
+     }
+    },
+    {
+     "q": "how many candidates are placed and how many of those have attempted how many interviews on which date.",
+     "rewrite": "how many candidates are placed and how many of those have attempted how many interviews on which date.",
+     "resolve": {
+      "kind": "new",
+      "standalone": "how many candidates are placed and how many of those have attempted how many interviews on which date.",
+      "ops": []
+     },
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Interview__c",
+        "filters": [
+         {
+          "field": "Interview_Outcome__c",
+          "op": "eq",
+          "value": "Offer Received"
+         }
+        ],
+        "count_distinct": "Candidate__c"
+       }
+      },
+      "1 candidate is placed.\nSource: the synthetic warehouse copy."
+     ],
+     "note": "after a list plan, 'how many of those' is the list-count handoff: the v1 rewrite echoes it, as off",
+     "expect": {
+      "status": "answered",
+      "reason": "records",
+      "detail": "list_count",
+      "read_as": null,
+      "rewrite": true,
+      "ran": [
+       {
+        "tool": "count_records",
+        "args": {
+         "object": "Interview__c",
+         "filters": [
+          {
+           "field": "Interview_Outcome__c",
+           "op": "eq",
+           "value": "Offer Received"
+          }
+         ],
+         "count_distinct": "Candidate__c"
+        }
+       }
+      ],
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how",
+       "I could not tell what this refers to"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA01",
+   "title": "Interviews of one recruiter, then the interviews of another named recruiter",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "how many interviews did Recruiter A have",
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Interview__c",
+        "filters": [
+         {
+          "field": "Recruiter__c",
+          "op": "eq",
+          "value": "Recruiter A"
+         }
+        ]
+       }
+      },
+      "Recruiter A had 5 interviews.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records"
+      }
+     }
+    },
+    {
+     "q": "list the interviews of Recruiter C",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Interview__c",
+        "filters": [
+         {
+          "field": "Recruiter__c",
+          "op": "eq",
+          "value": "Recruiter C"
+         }
+        ]
+       }
+      },
+      "Recruiter C's interview is listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Interview__c",
+         "filters": [
+          {
+           "field": "Recruiter__c",
+           "op": "eq",
+           "value": "Recruiter C"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA02",
+   "title": "The members of one department, then how many another named department has",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "list the recruiters of Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "4 recruiters.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "list_records"
+      }
+     }
+    },
+    {
+     "q": "how many recruiters are in Dept Two",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept Two"
+         }
+        ]
+       }
+      },
+      "Dept Two has 1 recruiter.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "count_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept Two"
+          }
+         ]
+        },
+        "result_has": {
+         "count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA03",
+   "title": "A breakdown of interviews, then one named candidate's status",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "interviews by outcome",
+     "record": [
+      {
+       "name": "group_records",
+       "args": {
+        "object": "Interview__c",
+        "group_by": "Interview_Outcome__c"
+       }
+      },
+      "The outcomes are shown.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "group_records"
+      }
+     }
+    },
+    {
+     "q": "show the candidate status of Kilo Quill",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Account",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Kilo Quill"
+         }
+        ],
+        "fields": [
+         "Candidate_Status__c"
+        ]
+       }
+      },
+      "Kilo Quill is Placed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Account",
+         "filters": [
+          {
+           "field": "Name",
+           "op": "eq",
+           "value": "Kilo Quill"
+          }
+         ],
+         "fields": [
+          "Candidate_Status__c"
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA04",
+   "title": "Trainings of a candidate, then the trainings of a named program",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "how many trainings does Candidate 2 have",
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Candidate_Training__c",
+        "filters": [
+         {
+          "field": "Candidate__c",
+          "op": "eq",
+          "value": "Candidate 2"
+         }
+        ]
+       }
+      },
+      "Candidate 2 has 2.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records"
+      }
+     }
+    },
+    {
+     "q": "list the trainings of Program Alpha",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Candidate_Training__c",
+        "filters": [
+         {
+          "field": "Program__c",
+          "op": "eq",
+          "value": "Program Alpha"
+         }
+        ]
+       }
+      },
+      "1 training.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Candidate_Training__c",
+         "filters": [
+          {
+           "field": "Program__c",
+           "op": "eq",
+           "value": "Program Alpha"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA05",
+   "title": "A count of a department's members, then who heads another named department",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "what is Dept One in the company",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "who is the head of Dept Two",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept Two"
+         }
+        ],
+        "fields": [
+         "Head__c"
+        ]
+       }
+      },
+      "Dept Two has no head stored.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Department__c",
+         "filters": [
+          {
+           "field": "Name",
+           "op": "eq",
+           "value": "Dept Two"
+          }
+         ],
+         "fields": [
+          "Head__c"
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA06",
+   "title": "Hinglish: a list of one department, then the list of another named one",
+   "design": "memory-live fix 2: a complete question naming its own subject runs as typed, never as a patch of the plan",
+   "steps": [
+    {
+     "q": "list the recruiters of Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "4 recruiters.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "list_records"
+      }
+     }
+    },
+    {
+     "q": "Dept Two ke recruiters ki list do",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Interview_Outcome__c",
+         "op": "eq",
+         "value": "Rejected"
+        }
+       }
+      ]
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept Two"
+         }
+        ]
+       }
+      },
+      "1 recruiter.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "detail": "stands_alone",
+      "model": false,
+      "rewrite": false,
+      "read_as": null,
+      "answer_not": [
+       "Please ask the full question",
+       "I could not find how"
+      ],
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept Two"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SA07",
+   "title": "A ranking with a named filter stays on the plan (the model patches it)",
+   "design": "memory-live fix 2: a ranking word keeps a question with a subject of its own on the plan",
+   "steps": [
+    {
+     "q": "interviews per recruiter",
+     "record": [
+      {
+       "name": "group_records",
+       "args": {
+        "object": "Interview__c",
+        "group_by": "Recruiter__c"
+       }
+      },
+      "Shown.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "group_records"
+      }
+     }
+    },
+    {
+     "q": "who had the most interviews in Dept One",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "add_filter": {
+         "field": "Recruiter__c.Department__c",
+         "op": "eq",
+         "value": "Dept One"
+        }
+       },
+       {
+        "set_top": {
+         "n": 1
+        }
+       }
+      ]
+     },
+     "record": [
+      "Recruiter A had the most.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "group_records",
+        "args": {
+         "object": "Interview__c",
+         "group_by": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Recruiter__c.Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ],
+         "top": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX01",
+   "title": "What is a department, then list its members (follow_set to the counted object, no link)",
+   "design": "memory-live fix 4: the list of the counted records, with the count's own filters",
+   "steps": [
+    {
+     "q": "what is Dept Two",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept Two"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept Two"
+         }
+        ]
+       }
+      },
+      "Dept Two is a department with 1 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept Two"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept Two"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "list its members",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Recruiter__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "1 member.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "pending": null,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept Two"
+          }
+         ],
+         "limit": 200
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ],
+      "read_as": "plan_line"
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX02",
+   "title": "What is a department, then how many members it has (the plan about the last answer)",
+   "design": "memory-live fixes: a count of the members after what-is re-runs the plan",
+   "steps": [
+    {
+     "q": "what is Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "how many members does it have",
+     "resolve": {
+      "kind": "about_answer",
+      "standalone": "how many members does Dept One have",
+      "ops": []
+     },
+     "record": [
+      "Dept One has 4 members.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "about_answer",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Department__c",
+         "filters": [
+          {
+           "field": "Name",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        }
+       },
+       {
+        "tool": "count_records",
+        "args": {
+         "object": "Recruiter__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        },
+        "result_has": {
+         "count": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX03",
+   "title": "What is a department, then show its head (a field of the department)",
+   "design": "memory-live fixes: a field of the record the last answer named, read as a new question",
+   "steps": [
+    {
+     "q": "what is Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "show its head",
+     "resolve": {
+      "kind": "new",
+      "standalone": "show the head of Dept One",
+      "ops": []
+     },
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ],
+        "fields": [
+         "Head__c"
+        ]
+       }
+      },
+      "Oscar Prime heads it.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Department__c",
+         "filters": [
+          {
+           "field": "Name",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ],
+         "fields": [
+          "Head__c"
+         ]
+        },
+        "result_holds": [
+         "Oscar Prime"
+        ]
+       }
+      ],
+      "answer_starts": "Read as: `show the head of Dept One`"
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX04",
+   "title": "What is a program, then list them (its trainings, by the program's own lookup)",
+   "design": "memory-live fixes: a list of the program's trainings after what-is",
+   "steps": [
+    {
+     "q": "what is Program Alpha",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Program__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Program Alpha"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Candidate_Training__c",
+        "filters": [
+         {
+          "field": "Program__c",
+          "op": "eq",
+          "value": "Program Alpha"
+         }
+        ]
+       }
+      },
+      "Program Alpha is a program with 1 training.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "list_records"
+      }
+     }
+    },
+    {
+     "q": "list them",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Candidate_Training__c",
+         "via_field": "Program__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "1 training.\nSource: the synthetic warehouse copy."
+     ],
+     "note": "the question names the program, so the program list is the main call: a follow by its lookup",
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Candidate_Training__c",
+         "filters": [
+          {
+           "field": "Program__c.Name",
+           "op": "eq",
+           "value": "Program Alpha"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX05",
+   "title": "How many interviews a recruiter had, then list them",
+   "design": "memory-live fix 4 on Interview__c",
+   "steps": [
+    {
+     "q": "how many interviews did Recruiter A have",
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Interview__c",
+        "filters": [
+         {
+          "field": "Recruiter__c",
+          "op": "eq",
+          "value": "Recruiter A"
+         }
+        ]
+       }
+      },
+      "Recruiter A had 5.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records"
+      }
+     }
+    },
+    {
+     "q": "list them",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Interview__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "The 5 interviews are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Interview__c",
+         "filters": [
+          {
+           "field": "Recruiter__c",
+           "op": "eq",
+           "value": "Recruiter A"
+          }
+         ],
+         "limit": 200
+        },
+        "result_has": {
+         "total_count": 5
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX06",
+   "title": "What is a department, then list their interviews (a real link still follows)",
+   "design": "memory-live fix 4 keeps a follow by a lookup to the counted records",
+   "steps": [
+    {
+     "q": "what is Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "list their interviews",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Interview__c",
+         "via_field": "Recruiter__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "Their interviews are listed.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Interview__c",
+         "filters": [
+          {
+           "field": "Recruiter__c.Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        },
+        "result_has": {
+         "total_count": 6
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX07",
+   "title": "What is a department, then show their employment status (a grouping of the counted set)",
+   "design": "memory-live fixes: show a field of the counted members",
+   "steps": [
+    {
+     "q": "what is Dept One",
+     "record": [
+      {
+       "name": "list_records",
+       "args": {
+        "object": "Department__c",
+        "filters": [
+         {
+          "field": "Name",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Recruiter__c",
+        "filters": [
+         {
+          "field": "Department__c",
+          "op": "eq",
+          "value": "Dept One"
+         }
+        ]
+       }
+      },
+      "Dept One is a department with 4 employees.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records",
+       "calls": [
+        {
+         "tool": "list_records",
+         "args": {
+          "object": "Department__c",
+          "filters": [
+           {
+            "field": "Name",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        },
+        {
+         "tool": "count_records",
+         "args": {
+          "object": "Recruiter__c",
+          "filters": [
+           {
+            "field": "Department__c",
+            "op": "eq",
+            "value": "Dept One"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "q": "show their employment status",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "set_group": {
+         "field": "Employment_Status__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "By status.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Department__c",
+         "filters": [
+          {
+           "field": "Name",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        }
+       },
+       {
+        "tool": "group_records",
+        "args": {
+         "object": "Recruiter__c",
+         "group_by": "Employment_Status__c",
+         "filters": [
+          {
+           "field": "Department__c",
+           "op": "eq",
+           "value": "Dept One"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX08",
+   "title": "Interviews of a candidate, then count them by outcome",
+   "design": "memory-live fixes: count the counted records by a field",
+   "steps": [
+    {
+     "q": "how many interviews did Candidate 1 have",
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Interview__c",
+        "filters": [
+         {
+          "field": "Candidate__c",
+          "op": "eq",
+          "value": "Candidate 1"
+         }
+        ]
+       }
+      },
+      "Candidate 1 had 5 interviews.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records"
+      }
+     }
+    },
+    {
+     "q": "count them by outcome",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "set_group": {
+         "field": "Interview_Outcome__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "By outcome.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "group_records",
+        "args_has": {
+         "object": "Interview__c",
+         "group_by": "Interview_Outcome__c"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "WX09",
+   "title": "How many trainings a program has, then list them (the counted trainings)",
+   "design": "memory-live fix 4 on Candidate_Training__c",
+   "steps": [
+    {
+     "q": "how many trainings does Program Alpha have",
+     "record": [
+      {
+       "name": "count_records",
+       "args": {
+        "object": "Candidate_Training__c",
+        "filters": [
+         {
+          "field": "Program__c",
+          "op": "eq",
+          "value": "Program Alpha"
+         }
+        ]
+       }
+      },
+      "1 training.\nSource: the synthetic warehouse copy."
+     ],
+     "expect": {
+      "reason": "new",
+      "plan": {
+       "tool": "count_records"
+      }
+     }
+    },
+    {
+     "q": "list them",
+     "resolve": {
+      "kind": "patch",
+      "standalone": "",
+      "ops": [
+       {
+        "follow_set": {
+         "object": "Candidate_Training__c",
+         "via_field": "Program__c"
+        }
+       }
+      ]
+     },
+     "record": [
+      "1 training.\nSource: the synthetic warehouse copy."
+     ],
+     "note": "via_field names the count's filter field, no lookup to the trainings: the counted records",
+     "expect": {
+      "reason": "patch",
+      "model": true,
+      "ran": [
+       {
+        "tool": "list_records",
+        "args": {
+         "object": "Candidate_Training__c",
+         "filters": [
+          {
+           "field": "Program__c",
+           "op": "eq",
+           "value": "Program Alpha"
+          }
+         ],
+         "limit": 200
+        },
+        "result_has": {
+         "total_count": 1
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
