@@ -162,7 +162,11 @@ GUARD_WORKER_RAIL_B_IP="${GUARD_WORKER_RAIL_B_IP:-10.100.185.2}"
 # Head: vLLM API 8000, the aux model publishes 8001-8005 (loopback today, judged
 # anyway so a future 0.0.0.0 publish on a host-network engine is still closed),
 # node_exporter 9100 (live *:9100), GPU exporter 9835, engine controller 9838.
-GUARD_HEAD_PORTS="${GUARD_HEAD_PORTS:-8000-8005, 9100, 9835, 9838}"
+# 8010 (2026-12-05): the second answer model's engine (docs/ALT-MODEL.md), which
+# listens on the rail-A address so the worker reaches it like 8000. It has no
+# login of its own, so it gets the same rule as 8000: cluster and bridge
+# sources only.
+GUARD_HEAD_PORTS="${GUARD_HEAD_PORTS:-8000-8005, 8010, 9100, 9835, 9838}"
 # Worker: node_exporter 9100, GPU exporter 9835, sentinel 9839, OCR 30004, speech 30007,
 # voice archive store 30011 (scripts/voice-store.sh: its /v1 routes need a bearer token,
 # its /health and /metrics do not, and it refuses to start until this set lists it).
