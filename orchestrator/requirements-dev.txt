@@ -3,6 +3,11 @@
 # runtime), plus pytest. WeasyPrint IS here (see the Artifact Studio block).
 # The whole test suite runs OFFLINE — no vLLM servers, no GPU, no torch.
 fastapi>=0.115
+# opentelemetry-api 1.46.0 (2026-12-04) breaks fastapi 0.165.1's telemetry:
+# every request is a 500. fastapi pulls it in; hold it below 1.46 until the
+# two agree. CI only: production's image has its own frozen layer (1.41.1).
+opentelemetry-api<1.46
+opentelemetry-sdk<1.46
 starlette>=1.3.1  # security floor, same as requirements.txt
 # FastAPI raises at ROUTE-DEFINITION time when a route declares File()/Form()
 # without this, so `import app.uploads` fails and 16 test modules cannot be
