@@ -149,6 +149,14 @@ scrape_configs:
         regex: ".*_created$"
         action: drop
 
+  # THE SECOND ANSWER MODEL (Qwen4, scripts/qwen4.sh) HAS NO SCRAPE JOB YET.
+  # Its API listens only on the head's rail-A address (10.100.184.1:8010),
+  # and the rule at the top of this file keeps monitoring off the RoCE
+  # subnets. Scraping it the way vllm-main is scraped needs the engine bound
+  # to 0.0.0.0 like the main head first (the host packet filter already closes
+  # 8010 to the LAN and the tailnet); that is an owner decision, recorded in
+  # docs/ALT-MODEL.md section 6.5. dgx-gpu-exporter shows its GPU use.
+
   # SPEECH TO TEXT HAS NO SCRAPE JOB, AND THAT IS NOT AN OVERSIGHT.
   #
   # There was a `vllm-asr` job here pointed at 192.168.9.68:30006, from when

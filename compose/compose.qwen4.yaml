@@ -1,0 +1,314 @@
+# The second answer model (Qwen4-35B-A3B-FP8, public id `techsara4-35b`,
+# docs/ALT-MODEL.md): a vLLM tensor-parallel PAIR across both Sparks, rank 0
+# on the head and rank 1 on the worker, exactly like the main model.
+#
+# ONE FILE, TWO NODES, TWO PROJECTS. The head runs the `qwen4-head` service as
+# project sf-local-ai-qwen4; the worker runs `qwen4-worker` from its copy in
+# $HOME/.techsara-cluster/ as project sf-local-ai-qwen4-worker -- the same
+# split as the main model's sf-local-ai / sf-local-ai-worker. scripts/qwen4.sh
+# copies the file, sets every variable below and starts the worker rank first.
+# Each service sits behind its own profile, so a `docker compose up -d` typed
+# by hand without `--profile` starts NOTHING: in particular it can never put a
+# second rank on the head, which has no memory for one (owner rule,
+# 2026-09-16; the head sits near 105/121 GB with this pair running).
+#
+# WHY A SEPARATE PROJECT. The isolation promise compose.ocr.yaml makes: `up`
+# and `down` here cannot restart the main model, and nothing here comes near
+# sf-local-ai-vllm-1 or sf-local-ai-worker-vllm-worker-1. It uses its own
+# master port (29502; the main pair rendezvous on 29501) and its own API port
+# (8010; the main model is 8000), so the two pairs never meet.
+#
+# WHAT IT REPLACED. Until this file the pair was two hand-typed `docker run`
+# containers (qwen4-test-head, qwen4-test-worker) with restart policy "no", so
+# a reboot of either Spark left the second model down until someone noticed.
+# The flags, mounts, environment, capabilities and limits below are the ones
+# those containers ran with (read back with `docker inspect` on 2026-12-05);
+# launcher/tests/test_qwen4_engine.py pins the rendered command line to them.
+#
+# ADDRESSES ARE REQUIRED, NEVER DEFAULTED. The rail-A addresses come from the
+# launcher's CLUSTER_HEAD_IP / CLUSTER_WORKER_IP through scripts/qwen4.sh. A
+# `${VAR:-10.x}` default is refused for every compose file by
+# launcher/tests/test_network_exposure.py, because a default address is how a
+# bind nobody chose ships. The model cache path is required for the same kind
+# of reason (no developer home directory in a compose file).
+#
+# BOOT ORDER CONVERGES WITHOUT A HUMAN, BY THE MAIN PAIR'S MECHANISM. After a
+# reboot the two ranks start independently, in whatever order the nodes come
+# up. What brings them together (docs/CLUSTER.md "Reboot of either Spark",
+# measured on the main pair 2026-08-25):
+#   1. --distributed-timeout-seconds 300 is handed to torch.distributed
+#      init_process_group (vLLM gpu_worker.py init_worker_distributed_environment
+#      in this image), so each rank waits up to 300 s at the rendezvous on
+#      QWEN4_HEAD_IP:QWEN4_MASTER_PORT for the other one, then fails and exits.
+#   2. `restart: unless-stopped` starts it again. Each attempt runs far longer
+#      than Docker's 10 s, so the restart delay stays at 100 ms instead of
+#      backing off. Whichever rank came first keeps retrying until the other
+#      one arrives inside a 300 s window.
+#   3. A rank that PAIRED with a head that later died is in a dead process
+#      group and can never rejoin a new one. The main pair has an engine
+#      controller for that; this pair has only the last-resort tiers of the
+#      main pair's healthchecks, copied below: once a rank is older than the
+#      age guard (900 s, longer than any load) and its head has failed
+#      /health for QWEN4_HEALTHCHECK_KILL_AFTER checks in a row (4, two
+#      minutes), it kills its own `vllm serve` so Docker restarts it. Four,
+#      not eight, so the fresh worker reaches the fresh head inside its 300 s
+#      window on the first attempt (docs/ISSUE/gdn-spec-decode-remediation-
+#      2026-09-11.md measured the same choice on the main pair).
+# What this does NOT cover is the hang where /health stays 200 while nothing
+# generates (docs/CLUSTER.md, the 2026-09-01 NCCL spin). The main pair's
+# watchdog catches that with a real completion; for this pair it is
+# `scripts/qwen4.sh probe`, run by a person.
+name: sf-local-ai-qwen4
+
+services:
+  # Rank 0, the head (spark-0e68): the scheduler and the only API server.
+  qwen4-head:
+    profiles: ["head"]
+    # The digest both nodes hold (vllm/vllm-openai:qwen4, image ID
+    # sha256:b20a53a6..., read back 2026-12-05). A tag would let a pull change
+    # what one rank runs and not the other; vLLM needs both ranks to build the
+    # same config from the same code.
+    image: ${QWEN4_IMAGE:-vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286}
+    # The image's own entrypoint is ["vllm", "serve"]; replacing it with
+    # ["vllm"] is what lets the command below say `serve` once. Both left in
+    # place gives `vllm serve serve ...`, which exits 2.
+    entrypoint: ["vllm"]
+    command: >
+      serve
+      ${QWEN4_MODEL_CONTAINER_PATH:-/models/repos/Qwen--Qwen4-35B-A3B-FP8--4d35041fcd01}
+      --served-model-name ${QWEN4_SERVED_MODEL_NAME:-Qwen/Qwen4-35B-A3B-FP8}
+      --max-model-len ${QWEN4_MAX_MODEL_LEN:-262144}
+      --max-num-seqs ${QWEN4_MAX_NUM_SEQS:-16}
+      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.20}
+      --kv-cache-memory-bytes ${QWEN4_KV_CACHE_MEMORY_BYTES:-2147483648}
+      --kv-cache-dtype fp8
+      --trust-remote-code
+      --gdn-prefill-backend flashinfer
+      --enable-chunked-prefill
+      --enable-prefix-caching
+      --max-num-batched-tokens ${QWEN4_MAX_NUM_BATCHED_TOKENS:-8192}
+      --tensor-parallel-size 2
+      --pipeline-parallel-size 1
+      --distributed-executor-backend mp
+      --nnodes 2
+      --master-addr ${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set; scripts/qwen4.sh passes the launcher's CLUSTER_HEAD_IP}
+      --master-port ${QWEN4_MASTER_PORT:-29502}
+      --distributed-timeout-seconds ${QWEN4_DISTRIBUTED_TIMEOUT_S:-300}
+      --engram-config '{"disk_offload":true}'
+      --host ${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set}
+      --port ${QWEN4_PORT:-8010}
+      --reasoning-parser qwen4
+      --tool-call-parser qwen4
+      --enable-auto-tool-choice
+      --node-rank 0
+    environment:
+      # The weights are bind-mounted below; nothing is ever fetched at start.
+      HF_HUB_OFFLINE: "1"
+      # The rail-A address: the worker reaches the master and message queue
+      # here, and the orchestrator's ALT_MAIN_BASE_URL dials the API here.
+      VLLM_HOST_IP: ${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set}
+      NCCL_SOCKET_IFNAME: ${QWEN4_NCCL_SOCKET_IFNAME:-enp1s0f1np1}
+      GLOO_SOCKET_IFNAME: ${QWEN4_NCCL_SOCKET_IFNAME:-enp1s0f1np1}
+      NCCL_IB_HCA: ${QWEN4_NCCL_IB_HCA:-rocep1s0f1,roceP2p1s0f1}
+      NCCL_IB_DISABLE: "0"
+      # A literal "0", never an empty value: vLLM reads it with int(...) and
+      # an empty string is a crash at import (compose.cluster-dgx-spark.yaml).
+      VLLM_ALLREDUCE_USE_FLASHINFER: "0"
+    volumes:
+      - type: bind
+        source: ${QWEN4_MODEL_CACHE:?QWEN4_MODEL_CACHE must be set; scripts/qwen4.sh passes the node's model cache}
+        target: /models
+        read_only: true
+      # The compiled-kernel caches the hand-run pair filled. Reusing them is
+      # what keeps the first start of this project at the ~6 min warm load
+      # instead of a cold JIT of every Triton and FlashInfer kernel.
+      - kernel-cache:/root/.cache/vllm
+      - fi-cache:/root/.cache/flashinfer
+    # Host networking for the main pair's reasons (compose.cluster-dgx-spark.yaml):
+    # NCCL over RoCE and the cross-node message queue need the rail-A address
+    # and the ConnectX-7 netdevs. The process binds its address itself, so a
+    # rail that is not up yet at boot is an ordinary process failure the
+    # restart policy retries, not a dead container.
+    network_mode: host
+    ipc: host
+    shm_size: 16g
+    devices:
+      - /dev/infiniband:/dev/infiniband
+    cap_add:
+      - IPC_LOCK
+    ulimits:
+      # NCCL registers RDMA memory; without this it silently falls back to TCP.
+      memlock: -1
+      # RLIMIT_CORE == 1 aborts the kernel's pipe dump to apport before apport
+      # starts (contract §6.5); `core: 0` does not.
+      core:
+        soft: 1
+        hard: 1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+    stop_grace_period: 2m
+    # AHEAD OF THE MAIN MODEL IN THE OOM KILLER'S QUEUE (OPERATIONS.md section
+    # 14): this pair holds unified GPU memory the kernel does not charge to its
+    # RSS, and it is an optional second model; the main engine must outlive it.
+    oom_score_adj: 800
+    # tini at PID 1, so killing the real `vllm serve` process (below) ends the
+    # container and the restart policy brings it back.
+    init: true
+    # REPORT, WITH ONE LAST-RESORT TIER (the main head's check, on 8010).
+    #   * /health 200 -> healthy, miss counter reset
+    #   * anything else -> exit 1 and count the miss
+    #   * QWEN4_HEALTHCHECK_KILL_AFTER misses in a row on a process older than
+    #     QWEN4_HEALTHCHECK_MIN_AGE_S -> kill `vllm serve`. The case it exists
+    #     for: after vLLM's 300 s RPC timeout the API closes its listener but
+    #     the process does not exit, so the restart policy never fires
+    #     (docs/CLUSTER.md, measured 2026-08-25). The age guard keeps a load
+    #     (~6 min warm) from ever being interrupted.
+    # The pgrep patterns use [ ] so they never match this check's own shell.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          main=$$(pgrep -o -f '/usr/local/bin/vl[l]m serve');
+          [ -n "$$main" ] || exit 1;
+          code=$$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set}:${QWEN4_PORT:-8010}/health);
+          if [ "$$code" = 200 ]; then rm -f /tmp/health-missed; exit 0; fi;
+          n=$$(( $$(cat /tmp/health-missed 2>/dev/null || echo 0) + 1 )); echo $$n > /tmp/health-missed;
+          age=$$(ps -o etimes= -p "$$main" | tr -d ' ');
+          echo "qwen4 /health=$$code (miss $$n of ${QWEN4_HEALTHCHECK_KILL_AFTER:-4})";
+          if [ "$${age:-0}" -gt "${QWEN4_HEALTHCHECK_MIN_AGE_S:-900}" ] && [ "$$n" -ge "${QWEN4_HEALTHCHECK_KILL_AFTER:-4}" ]; then echo "qwen4 /health failed $$n consecutive checks after $${age}s: LAST RESORT, restarting the head rank"; kill -9 "$$main"; fi;
+          exit 1
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      # ~6 min to load with warm kernel caches (2026-12-04), longer cold.
+      # Only what `docker ps` reports depends on this; the kill tier above
+      # has its own age guard.
+      start_period: 20m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Rank 1, the worker (spark-476e): headless, no API server. Its engine
+  # arguments must be byte-identical to the head's -- vLLM's multi-node mp
+  # executor needs every node to build the same config -- so only the rank
+  # flags differ; launcher/tests/test_qwen4_engine.py compares the two.
+  qwen4-worker:
+    profiles: ["worker"]
+    image: ${QWEN4_IMAGE:-vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286}
+    entrypoint: ["vllm"]
+    command: >
+      serve
+      ${QWEN4_MODEL_CONTAINER_PATH:-/models/repos/Qwen--Qwen4-35B-A3B-FP8--4d35041fcd01}
+      --served-model-name ${QWEN4_SERVED_MODEL_NAME:-Qwen/Qwen4-35B-A3B-FP8}
+      --max-model-len ${QWEN4_MAX_MODEL_LEN:-262144}
+      --max-num-seqs ${QWEN4_MAX_NUM_SEQS:-16}
+      --gpu-memory-utilization ${QWEN4_GPU_MEMORY_UTILIZATION:-0.20}
+      --kv-cache-memory-bytes ${QWEN4_KV_CACHE_MEMORY_BYTES:-2147483648}
+      --kv-cache-dtype fp8
+      --trust-remote-code
+      --gdn-prefill-backend flashinfer
+      --enable-chunked-prefill
+      --enable-prefix-caching
+      --max-num-batched-tokens ${QWEN4_MAX_NUM_BATCHED_TOKENS:-8192}
+      --tensor-parallel-size 2
+      --pipeline-parallel-size 1
+      --distributed-executor-backend mp
+      --nnodes 2
+      --master-addr ${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set; scripts/qwen4.sh passes the launcher's CLUSTER_HEAD_IP}
+      --master-port ${QWEN4_MASTER_PORT:-29502}
+      --distributed-timeout-seconds ${QWEN4_DISTRIBUTED_TIMEOUT_S:-300}
+      --engram-config '{"disk_offload":true}'
+      --node-rank 1
+      --headless
+    environment:
+      HF_HUB_OFFLINE: "1"
+      VLLM_HOST_IP: ${QWEN4_WORKER_IP:?QWEN4_WORKER_IP must be set; scripts/qwen4.sh passes the launcher's CLUSTER_WORKER_IP}
+      NCCL_SOCKET_IFNAME: ${QWEN4_NCCL_SOCKET_IFNAME:-enp1s0f1np1}
+      GLOO_SOCKET_IFNAME: ${QWEN4_NCCL_SOCKET_IFNAME:-enp1s0f1np1}
+      NCCL_IB_HCA: ${QWEN4_NCCL_IB_HCA:-rocep1s0f1,roceP2p1s0f1}
+      NCCL_IB_DISABLE: "0"
+      VLLM_ALLREDUCE_USE_FLASHINFER: "0"
+    volumes:
+      - type: bind
+        source: ${QWEN4_MODEL_CACHE:?QWEN4_MODEL_CACHE must be set; scripts/qwen4.sh passes the node's model cache}
+        target: /models
+        read_only: true
+      - kernel-cache:/root/.cache/vllm
+      - fi-cache:/root/.cache/flashinfer
+    network_mode: host
+    ipc: host
+    shm_size: 16g
+    devices:
+      - /dev/infiniband:/dev/infiniband
+    cap_add:
+      - IPC_LOCK
+    ulimits:
+      memlock: -1
+      core:
+        soft: 1
+        hard: 1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+    stop_grace_period: 2m
+    # Same place in the OOM order as the head rank: if either rank dies the
+    # pair is down anyway, and the main model's rank 1 must outlive both.
+    oom_score_adj: 800
+    init: true
+    # THE MAIN WORKER'S CHECK (compose.cluster-worker.yaml), on 8010. A
+    # headless rank has no endpoint of its own, so "healthy" means: the rank
+    # process is alive AND the head answers /health on the rail-A address.
+    # A restarted head is a new process group this rank can never rejoin;
+    # with no engine controller for this pair, the last-resort tier IS the
+    # re-pairing: after QWEN4_HEALTHCHECK_KILL_AFTER misses (2 min) on a
+    # process past the age guard, this rank kills itself and the restarted
+    # one waits at the new head's rendezvous. While the pair is still loading
+    # the head refuses /health, and the age guard keeps that from counting.
+    # The head's packet filter accepts 8010 on rail A (scripts/host-guard.sh).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          main=$$(pgrep -o -f '/usr/local/bin/vl[l]m serve');
+          [ -n "$$main" ] || exit 1;
+          pgrep -f 'VLLM::Worke[r]' >/dev/null || exit 1;
+          code=$$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://${QWEN4_HEAD_IP:?QWEN4_HEAD_IP must be set}:${QWEN4_PORT:-8010}/health);
+          if [ "$$code" = 200 ]; then rm -f /tmp/head-missed; exit 0; fi;
+          n=$$(( $$(cat /tmp/head-missed 2>/dev/null || echo 0) + 1 )); echo $$n > /tmp/head-missed;
+          age=$$(ps -o etimes= -p "$$main" | tr -d ' ');
+          echo "qwen4 head /health=$$code (miss $$n of ${QWEN4_HEALTHCHECK_KILL_AFTER:-4})";
+          if [ "$${age:-0}" -gt "${QWEN4_HEALTHCHECK_MIN_AGE_S:-900}" ] && [ "$$n" -ge "${QWEN4_HEALTHCHECK_KILL_AFTER:-4}" ]; then echo "qwen4 head unreachable for $$n consecutive checks after $${age}s: LAST RESORT, restarting the worker rank"; kill -9 "$$main"; fi;
+          exit 1
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 20m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # The volumes the hand-run pair created, one of each on each node. External:
+  # `down` never deletes them, and a missing one is created empty by
+  # scripts/qwen4.sh (that start then compiles every kernel again).
+  kernel-cache:
+    name: ${QWEN4_KERNEL_CACHE_VOLUME:-qwen4test-kernel-cache}
+    external: true
+  fi-cache:
+    name: ${QWEN4_FI_CACHE_VOLUME:-qwen4test-fi-cache}
+    external: true

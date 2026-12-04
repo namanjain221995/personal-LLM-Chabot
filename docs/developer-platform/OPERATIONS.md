@@ -1237,9 +1237,10 @@ It warns, but still ships, when a value is at or below -500.
   container is stopped first. The bridge covers them until then.
 * **Side stacks** (literal values). These are applied by the next
   `scripts/monitoring.sh up`, `scripts/whisper.sh up` (add `--all-nodes` for
-  both nodes) or `scripts/ocr.sh up`. No deploy runs any of these. Each one
-  recreates only its own containers: telemetry has a short gap, and speech or
-  OCR is unavailable while its model loads.
+  both nodes), `scripts/ocr.sh up` or `scripts/qwen4.sh up`. No deploy runs
+  any of these. Each one recreates only its own containers: telemetry has a
+  short gap, and speech, OCR or the second answer model is unavailable while
+  its model loads.
 
 Verify on each node with
 `docker inspect -f '{{.Name}} {{.HostConfig.OomScoreAdj}}' $(docker ps -q)`,
@@ -1282,6 +1283,7 @@ docker inspect "sf-local-ai-$s-1" --format '{{index .Config.Labels "com.docker.c
 | vllm-router, vllm-embed, vllm-reranker | compose.dgx-spark.yaml | `${AUX_ENGINE_OOM_SCORE_ADJ:-0}` | **700** | the next deploy after the key is set (aux models reload, not the main engine) |
 | `ocr` | compose.ocr.yaml | 900 | — | `scripts/ocr.sh up` |
 | `whisper` (both nodes) | compose.whisper.yaml | 800 | — | `scripts/whisper.sh up` |
+| `qwen4-head`, `qwen4-worker` (the second answer model's pair, docs/ALT-MODEL.md section 6) | compose.qwen4.yaml | 800 | — | `scripts/qwen4.sh up` |
 | grafana, cadvisor, postgres-exporter, data-stores-exporter, blackbox-exporter | compose.monitoring.yaml | 600 | — | `scripts/monitoring.sh up` |
 | prometheus, node-exporter, dgx-gpu-exporter (head and worker) | compose.monitoring.yaml, compose.monitoring-worker.yaml | 500 | — | `scripts/monitoring.sh up` |
 | postgres, orchestrator, frontend, sync-worker, searxng, pgadmin, engine-controller, sentinel, cloudflared | launcher chain / worker / tunnel | unchanged (0) | — | — |

@@ -73,13 +73,16 @@ LAUNCHER_CHAIN = (
 )
 
 #: Side stacks: brought up only by their own scripts (ocr.sh, whisper.sh,
-#: monitoring.sh), never by `techsara up`, scripts/deploy.sh or the Pipeline.
+#: qwen4.sh, monitoring.sh), never by `techsara up`, scripts/deploy.sh or the Pipeline.
 #: The ORDER is the contract: the engines that hold the most unified memory
 #: the kernel cannot see go first, telemetry next, application services (0)
 #: last, and the main engine never.
 EXPECTED_SIDE_STACK = {
     "compose.ocr.yaml": {"ocr": 900},
     "compose.whisper.yaml": {"whisper": 800},
+    # The second answer model's pair (scripts/qwen4.sh): both ranks, because
+    # either one dying takes the pair down, and the main model must outlive it.
+    "compose.qwen4.yaml": {"qwen4-head": 800, "qwen4-worker": 800},
     # The voice archive store (worker, scripts/voice-store.sh): about 40 MB,
     # so killing it first would free nothing; behind the engines, with the
     # telemetry.
@@ -157,6 +160,10 @@ class OomScoreAdjStaticTests(unittest.TestCase):
         # expendable GPU holder (OCR, speech, the auxiliary engines once their
         # switch is set) ranks ahead of telemetry, which frees next to nothing.
         self.assertTrue(1000 >= ocr > whisper > RECOMMENDED_AUX_ENGINE_ADJ > max(telemetry) >= min(telemetry) > 0)
+        # The second answer model is optional: it goes before the router,
+        # embed and reranker every chat needs, and long before the main engine.
+        for qwen4 in EXPECTED_SIDE_STACK["compose.qwen4.yaml"].values():
+            self.assertTrue(1000 >= qwen4 > RECOMMENDED_AUX_ENGINE_ADJ > RECOMMENDED_ENGINE_ADJ)
 
     def test_the_public_tunnel_is_left_alone(self) -> None:
         """cloudflared is the site's front door; scripts/tunnel.sh recreates it
