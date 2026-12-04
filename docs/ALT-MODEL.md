@@ -167,8 +167,141 @@ of the engine that will answer, not the main model's.
 
 ## 6. Operations
 
-The second engine is started outside the launcher today (containers
-`qwen4-test-head` / `qwen4-test-worker`, API on the Docker bridge gateway
-`http://172.17.0.1:8010/v1`, served name `Qwen/Qwen4-35B-A3B-FP8`). `.env` on
-the box carries `ALT_MAIN_BASE_URL` and `ALT_MAIN_MODEL`; removing them turns
-the whole feature off at the next orchestrator restart.
+### 6.1 What runs
+
+The second engine is a vLLM tensor-parallel pair across both Sparks, exactly
+like the main model: rank 0 on the head (spark-0e68), rank 1 on the worker
+(spark-476e). Since 2026-12-05 it is defined in git and started by one script:
+
+| | head | worker |
+|---|---|---|
+| Compose file | `compose/compose.qwen4.yaml` (profile `head`) | the same file, copied to `~/.techsara-cluster/` (profile `worker`) |
+| Compose project | `sf-local-ai-qwen4` | `sf-local-ai-qwen4-worker` |
+| container | `sf-local-ai-qwen4-qwen4-head-1` | `sf-local-ai-qwen4-worker-qwen4-worker-1` |
+| role | the scheduler and the only API server | headless rank, no API |
+
+* The API listens on the head's rail-A address, `http://10.100.184.1:8010/v1`,
+  served name `Qwen/Qwen4-35B-A3B-FP8`. The orchestrator reaches it through
+  `.env` `ALT_MAIN_BASE_URL=http://10.100.184.1:8010/v1` and
+  `ALT_MAIN_MODEL=Qwen/Qwen4-35B-A3B-FP8`. It is not on the Docker bridge
+  gateway (`172.17.0.1`), whatever older notes say.
+* The two ranks meet on `10.100.184.1:29502`. The main pair uses 8000 and
+  29501, and `scripts/qwen4.sh` refuses to start on either of those.
+* The image is `vllm/vllm-openai:qwen4`, pinned by its registry digest
+  `sha256:63a160da...`, which both nodes hold. The weights are
+  `<model cache>/repos/Qwen--Qwen4-35B-A3B-FP8--4d35041fcd01` on each node.
+* The compiled-kernel caches are the Docker volumes `qwen4test-kernel-cache`
+  and `qwen4test-fi-cache` on each node. They kept the names the hand-run pair
+  gave them, because a new name would mean compiling every kernel again on
+  the first start.
+* Both ranks have `oom_score_adj: 800`, so the kernel kills this pair before
+  the main model when memory runs out (OPERATIONS.md section 14).
+* The head's packet filter already accepts 8010 from rail A and the Docker
+  bridges only (`scripts/host-guard.sh`), the same rule as the main model's
+  8000. The engine has no login of its own.
+* It uses no head memory beyond what the hand-run pair used: the flags,
+  memory settings and KV budget are the same, and
+  `launcher/tests/test_qwen4_engine.py` pins the rendered command line to the
+  one those containers ran.
+
+### 6.2 Day to day
+
+Run these from the deploy root on the head. The script reads the addresses,
+the worker's ssh target and the model caches from the launcher's `.env` and
+`.runtime/generated.env`, like every cluster script.
+
+```bash
+scripts/qwen4.sh status   # both ranks' containers, /health, /v1/models, and whether .env points here
+scripts/qwen4.sh probe    # one real completion: the only proof the pair can generate
+scripts/qwen4.sh logs     # follow the head rank's log; `logs worker` for rank 1
+scripts/qwen4.sh up       # checks both nodes, starts rank 1, then rank 0, waits, then probes
+scripts/qwen4.sh down     # removes both ranks, head first; image, weights and kernel caches stay
+```
+
+`up` checks before it starts anything. It refuses, and says which node and
+what is missing, when the image or the weights are not on either node, or
+when the old hand-run containers are still running. A missing kernel-cache
+volume is created empty, with a warning that the start will be slow. A load
+takes about 6 minutes with warm kernel caches; `up` waits up to 20.
+
+Running `up` against a pair that is already up changes nothing unless a
+rank's definition changed. The two ranks are never renewed one at a time: a
+new rank 1 cannot join a head that is already running, so when `up`
+recreates the worker rank it recreates the head rank too, and when only the
+head rank is recreated it restarts the running worker rank to meet it.
+
+The script never writes `.env`, and it never touches the main model, the
+router, speech, OCR or any other Compose project. Every Compose call it makes
+names this pair's own project, file and profile, and the tests check that.
+Starting or stopping this pair does not restart the orchestrator. While the
+pair is loading, requests for `techsara4-35b` fail with the retry-safe
+`model_unavailable` (section 4), and the main model is not affected.
+
+To turn the feature off, remove `ALT_MAIN_BASE_URL` and `ALT_MAIN_MODEL` from
+`.env` and restart the orchestrator; then `scripts/qwen4.sh down` frees the
+memory on both nodes.
+
+### 6.3 Moving from the hand-run pair (once)
+
+Until 2026-12-05 the pair ran as two hand-typed `docker run` containers,
+`qwen4-test-head` and `qwen4-test-worker`, with restart policy "no". To move
+to the Compose pair, remove those two (their named volumes stay) and start
+the new one:
+
+```bash
+docker stop -t 120 qwen4-test-head && docker rm qwen4-test-head
+ssh techsphere@10.100.184.2 'docker stop -t 120 qwen4-test-worker && docker rm qwen4-test-worker'
+cd /home/techsphere/Documents/project/personal-LLM-Chabot
+scripts/qwen4.sh up
+scripts/qwen4.sh status
+```
+
+`.env` already names `http://10.100.184.1:8010/v1`, so the orchestrator
+needs no restart. Expect the second model to be unavailable for the length
+of one load.
+
+### 6.4 After a reboot
+
+Both ranks have `restart: unless-stopped`, so each comes back on its own node
+without a person, in whatever order the nodes boot. They find each other the
+same way the main pair does (docs/CLUSTER.md, "Reboot of either Spark"):
+
+1. Each rank waits up to `--distributed-timeout-seconds 300` at the
+   rendezvous for the other one. In this image the value is handed to
+   torch.distributed's `init_process_group`
+   (`vllm/v1/worker/gpu_worker.py`, `init_worker_distributed_environment`).
+   When it runs out, the rank's start-up fails and the process exits. That
+   was measured on the main pair; for this image it follows from the code
+   and has not yet been watched happen. If a rank hangs instead of exiting,
+   step 3 catches it once the rank is older than 900 seconds.
+2. Docker starts it again. Each attempt lasts far longer than Docker's
+   10 seconds, so the restart delay stays at 100 ms and never backs off. The
+   rank that came up first keeps retrying until the other arrives.
+3. A worker rank that paired with a head that later died is stuck in a dead
+   process group. The main pair has an engine controller for that; this
+   pair has only the main pair's last-resort healthcheck tiers. Once a rank
+   is older than 900 seconds and the head's `/health` has failed four checks
+   in a row (two minutes), the rank kills its own `vllm serve` and Docker
+   restarts it. The same rule restarts a head whose API closed its listener
+   without exiting. Four checks, not eight, so a fresh worker reaches a
+   fresh head inside the head's 300-second window on the first try.
+
+What this does not cover: a hang in which `/health` keeps answering 200
+while nothing generates (the 2026-09-01 NCCL spin in docs/CLUSTER.md). The
+main pair has a watchdog that sends a real completion; this pair has
+`scripts/qwen4.sh probe`, run by a person. When the probe times out, prove it
+on the main model's terms (GPU at ~96 % with low power, frozen token
+counters), then restart the pair with `scripts/qwen4.sh down` and
+`scripts/qwen4.sh up`.
+
+### 6.5 Monitoring
+
+Prometheus does not scrape this engine's `/metrics` yet. The engine listens
+only on the rail-A address, and `monitoring/prometheus/prometheus.yml` keeps
+every scrape off the RoCE subnets (`launcher/tests/test_monitoring_config.py`
+enforces it). Adding the target cheaply means first deciding to bind the
+engine to `0.0.0.0` the way the main head binds 8000 (the packet filter
+already closes 8010 to the LAN and the tailnet) and then scraping
+`host.docker.internal:8010` like the `vllm-main` job. That is an owner
+decision, so it was left out. GPU use on both nodes is already visible
+through `dgx-gpu-exporter`.

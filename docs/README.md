@@ -24,6 +24,7 @@ removed on 2026-11-04 (see below).
 | Two-node DGX Spark cluster (`CLUSTER_MODE=dual`): topology, generated config, scripts, benchmarks, limitations | [`CLUSTER.md`](CLUSTER.md) |
 | **The main model's availability** (2026-09-12): what to do when an alert fires, the engine controller and worker sentinel, the orchestrator's breaker, request continuity and admission lanes, the 2026-09-11 incident, the ADR, the SLOs, the engine candidate | [`availability/`](availability/README.md) — start with [`RUNBOOK.md`](availability/RUNBOOK.md) |
 | Move the OCR engine to the worker (`scripts/ocr.sh`), the hand-over, and how to go back | [`ocr-on-the-worker.md`](ocr-on-the-worker.md) |
+| The second answer model (`techsara4-35b`): its contract, and running its two-node pair (`scripts/qwen4.sh`): start, stop, status, the one-time move from the hand-run containers, what happens after a reboot | [`ALT-MODEL.md`](ALT-MODEL.md), section 6 |
 | Stored recordings' audio on the worker's disk (the voice archive, `scripts/voice-store.sh`): design, measurements, deploy, runbook, rollback | [`voice-archive.md`](voice-archive.md) |
 | The 2026-09 engine crashes (MTP spec-decode on the Qwen GDN layer): root cause, remediation, measurements, rollback | [`ISSUE/`](ISSUE/) |
 | Current files and entrypoints | [`00-INVENTORY.md`](00-INVENTORY.md) |
